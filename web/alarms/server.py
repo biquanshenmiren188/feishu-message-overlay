@@ -13,6 +13,7 @@ from store import Store, Conflict
 import tbtc_alert
 import site_tasks
 import bot_bark
+import funds_bark
 
 BASE = '/radar/alarms-api/'
 ORIGIN = 'https://leida.shenmiren.work'
@@ -39,6 +40,8 @@ def send_event(store, event, market=None):
     payload = json.loads(event['payload'])
     body = {k: payload[k] for k in ('id', 'title', 'body', 'group', 'level', 'url')}
     mode = payload.get('testMode') if event['rule_id'] == 'test' else None
+    if event['rule_id'] in site_tasks.FUNDS:
+        mode = funds_bark.delivery_mode(store,event['profile'],event['rule_id'])
     mode = mode or site_tasks.bark_mode(event['rule_id'])
     body['level'] = 'active' if mode == 'active' else 'critical'
     if body['level'] == 'critical':
@@ -94,6 +97,26 @@ def make_handler(store, market, auth=authenticate):
         def dispatch(self, post=False):
             self.started=time.perf_counter();self.auth_ms=0
             route = urlsplit(self.path)
+            if route.path == '/internal/funds-bark/settings':
+                if (self.client_address[0] != '127.0.0.1' or self.headers.get('Host') != '127.0.0.1:18886'
+                        or self.headers.get('X-Forwarded-For') or (post and self.headers.get('Origin') != ORIGIN)):
+                    return self.reply(403, {})
+                try:
+                    value = None
+                    if post:
+                        if self.headers.get_content_type() != 'application/json':
+                            return self.reply(415, {})
+                        size = int(self.headers.get('Content-Length', '0'))
+                        if not 0 < size <= 256:
+                            return self.reply(413, {})
+                        value = json.loads(self.rfile.read(size))
+                        if not isinstance(value, dict):
+                            return self.reply(400, {})
+                    return self.reply(200, funds_bark.settings(store, value))
+                except (ValueError, TypeError) as exc:
+                    return self.reply(400, dict(error=str(exc) if type(exc) is ValueError else '请求格式无效'))
+                except RuntimeError:
+                    return self.reply(503, dict(error='监控接收人尚未配置'))
             if route.path=='/internal/tbtc-sales' and post:
                 if (self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!='127.0.0.1:18886'
                         or self.headers.get('Origin') or self.headers.get('X-Forwarded-For')
@@ -177,6 +200,7 @@ def make_handler(store, market, auth=authenticate):
 
 def main():
     store = Store(os.environ.get('RADAR_ALARMS_STATE', '/var/lib/radar-alarms'))
+    funds_bark.initialize(store)
     tbtc_alert.initialize(store)
     market = Market()
 
@@ -211,6 +235,7 @@ def main():
                 print('delivery:', type(exc).__name__, flush=True)
             time.sleep(.5)
 
+    threading.Thread(target=funds_bark.watch, args=(store,), daemon=True).start()
     threading.Thread(target=bot_bark.watch, args=(store,), daemon=True).start()
     threading.Thread(target=watch, daemon=True).start()
     threading.Thread(target=watch_tbtc_prices, daemon=True).start()
