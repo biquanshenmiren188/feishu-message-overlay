@@ -23,6 +23,8 @@ def owner():
 def initialize(store):
     with store.lock, store.db:
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_settings (profile TEXT PRIMARY KEY, wan INTEGER NOT NULL)')
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_modes (profile TEXT, rule TEXT, mode TEXT NOT NULL, PRIMARY KEY(profile,rule))')
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_refill_limits (profile TEXT PRIMARY KEY, units INTEGER NOT NULL)')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_switches (profile TEXT, rule TEXT, enabled INTEGER NOT NULL, changed REAL NOT NULL, PRIMARY KEY(profile,rule))')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_samples (profile TEXT, source TEXT, state TEXT NOT NULL, PRIMARY KEY(profile,source))')
 
@@ -32,6 +34,42 @@ def enabled_at(store, profile, rule, at):
         return True
     row = store.db.execute('SELECT enabled,changed FROM funds_switches WHERE profile=? AND rule=?', (profile,rule)).fetchone()
     return not row or (bool(row['enabled']) and at >= row['changed'])
+
+
+def delivery_mode(store, profile, rule):
+    with store.lock:
+        row = store.db.execute('SELECT mode FROM funds_modes WHERE profile=? AND rule=?', (profile,rule)).fetchone()
+    configured = row[0] if row else site_tasks.bark_mode(rule)
+    return 'critical' if configured == 'critical' else 'active'
+
+
+def refill_limit(store, profile):
+    row = store.db.execute('SELECT units FROM funds_refill_limits WHERE profile=?', (profile,)).fetchone()
+    return row[0] if row else 0
+
+
+def parse_wbtc(text):
+    if not isinstance(text, str) or not re.fullmatch(r'[0-9]{1,8}(?:[.][0-9]{1,8})?', text):
+        raise ValueError('请输入非负 WBTC 数量，最多 8 位小数')
+    whole, _, fraction = text.partition('.')
+    return int(whole) * 10**8 + int(fraction.ljust(8, '0'))
+
+
+def format_wbtc(units):
+    return f'{units // 10**8}.{units % 10**8:08d}'.rstrip('0').rstrip('.')
+
+
+def refill_still_qualifies(store, profile, payload):
+    minimum = refill_limit(store, profile)
+    if not minimum:
+        return True
+    if 'refillUnits' in payload:
+        return payload['refillUnits'] >= minimum
+    # Older queued alerts carry the exact amount as the first word in the body.
+    try:
+        return parse_wbtc(payload['body'].split(' ',1)[0]) >= minimum
+    except (KeyError, ValueError):
+        return False
 
 
 def test_notice(store, profile, rule):
@@ -45,8 +83,12 @@ def test_notice(store, profile, rule):
         AND json_extract(payload,'$.fundsTest')=? LIMIT 1""", (profile, now-60, rule)).fetchone()
     if recent:
         raise ValueError('同一项提醒每分钟可测试一次')
-    payload = dict(title='测试 · ' + LABELS[rule], body='这是手动测试消息。', group='资金监控测试',
-                   level='active', url=URL, roundId=secrets.token_hex(16), fundsTest=rule, testMode=site_tasks.bark_mode(rule))
+    message = '这是手动测试消息。'
+    if rule == 'funds-refill':
+        amount = format_wbtc(refill_limit(store,profile) or 10**8)
+        message = f'模拟单笔补币 {amount} WBTC。'
+    payload = dict(title='测试 · ' + LABELS[rule], body=message, group='资金监控测试',
+                   level='active', url=URL, roundId=secrets.token_hex(16), fundsTest=rule, testMode=delivery_mode(store,profile,rule))
     for device in devices:
         store.event(profile, 'test', payload, device, now)
     return {'queued': len(devices)}
@@ -61,7 +103,15 @@ def settings(store, value=None):
         wan = row[0] if row else 10
         if isinstance(value, dict) and set(value) == {'test'}:
             return test_notice(store, profile, value['test'])
-        if isinstance(value, dict) and set(value) == {'rule','enabled'}:
+        if isinstance(value, dict) and set(value) == {'minRefillWbtc'}:
+            minimum = parse_wbtc(value['minRefillWbtc'])
+            store.db.execute('INSERT OR REPLACE INTO funds_refill_limits VALUES (?,?)', (profile,minimum))
+        elif isinstance(value, dict) and set(value) == {'rule','mode'}:
+            rule, mode = value['rule'], value['mode']
+            if not isinstance(rule,str) or rule not in LABELS or mode not in ('active','critical'):
+                raise ValueError('请选择普通推送或持续强提醒')
+            store.db.execute('INSERT OR REPLACE INTO funds_modes VALUES (?,?,?)', (profile,rule,mode))
+        elif isinstance(value, dict) and set(value) == {'rule','enabled'}:
             rule, enabled = value['rule'], value['enabled']
             if rule not in SWITCHES or type(enabled) is not bool:
                 raise ValueError('提醒开关无效')
@@ -82,7 +132,9 @@ def settings(store, value=None):
         switches = dict.fromkeys(SWITCHES, True)
         for rule, enabled in store.db.execute('SELECT rule,enabled FROM funds_switches WHERE profile=?', (profile,)):
             switches[rule] = bool(enabled)
-        return {'thresholdWan': wan, 'devices': devices, 'switches': switches}
+        return {'thresholdWan': wan, 'devices': devices, 'switches': switches,
+                'minRefillWbtc': format_wbtc(refill_limit(store,profile)),
+                'modes': {rule:delivery_mode(store,profile,rule) for rule in LABELS}}
 
 
 def observe(store, feature, frame, now):
@@ -102,11 +154,11 @@ def observe(store, feature, frame, now):
             store.db.execute('INSERT OR REPLACE INTO funds_samples VALUES (?,?,?)', (profile, source, json.dumps(state)))
             return previous
 
-        def notify(rule, title, body, observed_at):
+        def notify(rule, title, body, observed_at, **details):
             if not enabled_at(store, profile, rule, observed_at):
                 return
             devices = store.db.execute('SELECT * FROM devices WHERE profile=?', (profile,)).fetchall()
-            payload = dict(title=title, body=body, level='active', group='资金监控', url=URL)
+            payload = dict(title=title, body=body, level='active', group='资金监控', url=URL, **details)
             for device in devices or [None]:
                 store.event(profile, rule, payload, device, now)
 
@@ -146,9 +198,9 @@ def observe(store, feature, frame, now):
                 if previous['time'] < event['time'] <= chain['time'] and re.fullmatch(r'0x[0-9a-f]{64}', tx) and tx not in seen:
                     seen.add(tx)
                     units = int(event['units'])
-                    if units > 0:
-                        amount = f'{units // 10**8}.{units % 10**8:08d}'.rstrip('0').rstrip('.')
-                        notify('funds-refill', '火币新增 WBTC 补币', f'{amount} WBTC · 交易 {tx}', event['time'])
+                    if units > 0 and units >= refill_limit(store,profile):
+                        amount = format_wbtc(units)
+                        notify('funds-refill', f'火币补币 {amount} WBTC', f'{amount} WBTC · 交易 {tx}', event['time'], refillUnits=units)
 
 
 def watch(store):

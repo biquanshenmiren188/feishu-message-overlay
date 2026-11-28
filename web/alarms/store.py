@@ -373,6 +373,8 @@ class Store:
             valid = row['expires'] > now and device and device['fingerprint'] == row['fingerprint']
             if valid and row['rule_id'] in site_tasks.FUNDS:
                 valid = row['profile'] == funds_bark.owner() and row['at'] >= site_tasks.enabled_since(site_tasks.FUNDS[row['rule_id']])
+                if valid and row['rule_id'] == 'funds-refill':
+                    valid = funds_bark.refill_still_qualifies(self,row['profile'],json.loads(row['payload']))
             elif valid and row['rule_id'] not in site_tasks.SOURCES and row['rule_id'] != 'test':
                 feature = 'bot-bark' if row['rule_id'] == 'bot-bark' else 'price-alerts'
                 valid = row['at'] >= site_tasks.enabled_since(feature)

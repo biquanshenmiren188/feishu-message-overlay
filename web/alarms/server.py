@@ -40,6 +40,8 @@ def send_event(store, event, market=None):
     payload = json.loads(event['payload'])
     body = {k: payload[k] for k in ('id', 'title', 'body', 'group', 'level', 'url')}
     mode = payload.get('testMode') if event['rule_id'] == 'test' else None
+    if event['rule_id'] in site_tasks.FUNDS:
+        mode = funds_bark.delivery_mode(store,event['profile'],event['rule_id'])
     mode = mode or site_tasks.bark_mode(event['rule_id'])
     body['level'] = 'active' if mode == 'active' else 'critical'
     if body['level'] == 'critical':

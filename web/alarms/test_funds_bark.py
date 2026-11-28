@@ -64,7 +64,7 @@ class FundsTests(unittest.TestCase):
         self.assertFalse(self.store.begin_send(self.store.claim()))
 
     def test_settings(self):
-        self.assertEqual(funds.settings(self.store), {'devices':2, 'thresholdWan':10, 'switches':dict.fromkeys(funds.SWITCHES,True)})
+        self.assertEqual(funds.settings(self.store), {'devices':2, 'thresholdWan':10, 'minRefillWbtc':'0', 'modes':dict.fromkeys(funds.LABELS,'active'), 'switches':dict.fromkeys(funds.SWITCHES,True)})
         for invalid in (False, 0, -1, 1.2, 1000001):
             with self.assertRaises(ValueError):
                 funds.settings(self.store, {'thresholdWan':invalid})
@@ -98,6 +98,54 @@ class FundsTests(unittest.TestCase):
             self.assertIsNone(self.store.claim())
         with self.assertRaises(ValueError):
             funds.settings(self.store, {'test':'bogus'})
+
+    def test_refill_precision_amount_and_delivery_threshold(self):
+        def frame(seq,units):
+            stamp = int(self.now)-20+seq
+            funds.observe(self.store,'htx-wbtc',{'chain':dict(checked=stamp*1000,time=stamp,block=seq,
+                events=[dict(tx='0x'+format(seq,'064x'),time=stamp,units=str(units))])},self.now)
+        for invalid in ('-1','1e2','0.000000001',None,True):
+            with self.assertRaises(ValueError):
+                funds.settings(self.store,{'minRefillWbtc':invalid})
+        funds.settings(self.store,{'minRefillWbtc':'1.00000001'})
+        frame(1,0)
+        frame(2,100000000)
+        self.assertIsNone(self.store.claim())
+        frame(3,100000001)
+        event = self.store.claim()
+        self.assertIn('1.00000001 WBTC',json.loads(event['payload'])['title'])
+        funds.settings(self.store,{'minRefillWbtc':'2'})
+        self.assertFalse(self.store.begin_send(event))
+        self.assertFalse(self.store.begin_send(self.store.claim()))
+        funds.settings(self.store,{'minRefillWbtc':'0'})
+        frame(4,1)
+        self.assertTrue(self.store.begin_send(self.store.claim()))
+
+    def test_modes_match_for_live_and_test(self):
+        for rule in funds.LABELS:
+            with self.assertRaises(ValueError):
+                funds.settings(self.store,{'rule':rule,'mode':'critical-once'})
+        funds.settings(self.store,{'rule':'funds-vault','mode':'critical'})
+        funds.settings(self.store,{'minRefillWbtc':'0.12345678'})
+        self.assertEqual(funds.settings(self.store)['modes']['funds-refill'],'active')
+        self.vault(1,0)
+        self.vault(2,100001*WAD)
+        for rule in ('funds-vault','funds-refill'):
+            funds.settings(self.store,{'test':rule})
+        with patch.object(server,'build_opener') as make:
+            make.return_value.open.return_value.__enter__.return_value.read.return_value=b'{"code":200}'
+            for _ in range(6):
+                event=self.store.claim()
+                event['secret']=self.store.cipher.encrypt(b'fixture').decode()
+                server.send_event(self.store,event)
+                body=json.loads(make.return_value.open.call_args.args[0].data)
+                if 'WBTC' in body['title']:
+                    self.assertIn('模拟单笔补币 0.12345678 WBTC',body['body'])
+                    self.assertEqual(body['level'],'active')
+                    self.assertNotIn('call',body)
+                else:
+                    self.assertEqual(body['level'],'critical')
+                    self.assertEqual(body['call'],'1')
 
     def test_disable_after_claim_and_reenable_without_replay(self):
         rule = 'funds-withdraw'
