@@ -9,6 +9,7 @@ Group=radar-webpush-test
 ExecStart=/opt/radar-webpush-test/venv/bin/python /opt/radar-alarms/current/server.py
 Restart=on-failure
 RestartSec=5
+EnvironmentFile=-/etc/radar-funds-bark.env
 UMask=0077
 StateDirectory=radar-alarms
 NoNewPrivileges=true
