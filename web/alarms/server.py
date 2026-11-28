@@ -111,8 +111,8 @@ def make_handler(store, market, auth=authenticate):
                         if not isinstance(value, dict):
                             return self.reply(400, {})
                     return self.reply(200, funds_bark.settings(store, value))
-                except ValueError:
-                    return self.reply(400, dict(error='请输入有效的整数阈值'))
+                except (ValueError, TypeError) as exc:
+                    return self.reply(400, dict(error=str(exc) if type(exc) is ValueError else '请求格式无效'))
                 except RuntimeError:
                     return self.reply(503, dict(error='监控接收人尚未配置'))
             if route.path=='/internal/tbtc-sales' and post:

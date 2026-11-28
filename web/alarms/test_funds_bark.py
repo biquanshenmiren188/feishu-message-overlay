@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 import funds_bark as funds
 import site_tasks
+import server
 from store import Store
 
 OWNER = 'a' * 32
@@ -62,7 +64,7 @@ class FundsTests(unittest.TestCase):
         self.assertFalse(self.store.begin_send(self.store.claim()))
 
     def test_settings(self):
-        self.assertEqual(funds.settings(self.store), {'devices':2, 'thresholdWan':10})
+        self.assertEqual(funds.settings(self.store), {'devices':2, 'thresholdWan':10, 'switches':dict.fromkeys(funds.SWITCHES,True)})
         for invalid in (False, 0, -1, 1.2, 1000001):
             with self.assertRaises(ValueError):
                 funds.settings(self.store, {'thresholdWan':invalid})
@@ -76,6 +78,50 @@ class FundsTests(unittest.TestCase):
         self.vault(3, 30000 * WAD)
         self.vault(4, 30000 * WAD+1)
         self.assertTrue(self.store.begin_send(self.store.claim()))
+
+    def test_each_manual_test_is_distinct_and_owner_only(self):
+        for rule in funds.LABELS:
+            self.assertEqual(funds.settings(self.store, {'test':rule}), {'queued':2})
+            with self.assertRaises(ValueError):
+                funds.settings(self.store, {'test':rule})
+        self.assertEqual(self.events('test'), [OWNER]*6)
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM funds_samples').fetchone()[0], 0)
+        with patch.object(server, 'build_opener') as make:
+            make.return_value.open.return_value.__enter__.return_value.read.return_value = b'{"code":200}'
+            for _ in range(6):
+                event = self.store.claim()
+                event['secret'] = self.store.cipher.encrypt(b'synthetic-key').decode()
+                server.send_event(self.store,event)
+                body = json.loads(make.return_value.open.call_args.args[0].data)
+                self.assertIn(body['title'], ['测试 · '+label for label in funds.LABELS.values()])
+                self.assertEqual(body['level'], 'active')
+            self.assertIsNone(self.store.claim())
+        with self.assertRaises(ValueError):
+            funds.settings(self.store, {'test':'bogus'})
+
+    def test_disable_after_claim_and_reenable_without_replay(self):
+        rule = 'funds-withdraw'
+        base = int(self.now) - 20
+        def sample(i, state):
+            funds.observe(self.store, 'htx-wbtc', {'channel':dict(checked=(base+i)*1000,withdraw=state)}, base+i)
+        sample(1,'prohibited')
+        sample(2,'allowed')
+        event=self.store.claim()
+        with patch('funds_bark.time.time', return_value=base+3):
+            result=funds.settings(self.store, dict(rule=rule,enabled=False))
+        self.assertEqual(result['switches'], {rule:False,'funds-refill':True})
+        self.assertFalse(self.store.begin_send(event))
+        sample(4,'prohibited')
+        sample(5,'allowed')
+        self.assertIsNone(self.store.claim())
+        with patch('funds_bark.time.time', return_value=base+8):
+            funds.settings(self.store, dict(rule=rule,enabled=True))
+        sample(6,'prohibited')
+        sample(7,'allowed')
+        self.assertIsNone(self.store.claim())
+        sample(9,'prohibited')
+        sample(10,'allowed')
+        self.assertIsNotNone(self.store.claim())
 
     def test_refill_channel_and_isolation(self):
         tx = '0x'+'3'*64
