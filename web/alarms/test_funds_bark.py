@@ -42,53 +42,31 @@ class FundsTests(unittest.TestCase):
     def events(self, rule):
         return [r[0] for r in self.store.db.execute('SELECT profile FROM events WHERE rule_id=?', (rule,))]
 
-    def test_exact_crossing_and_restart(self):
-        line = 100000 * WAD
-        self.vault(1, line+1)
-        self.assertFalse(self.events('funds-vault'))
-        self.vault(2, line)
-        funds.initialize(self.store)
-        self.vault(3, line+1)
-        self.vault(4, line+2)
-        self.vault(2, line-1)
-        self.assertEqual(self.events('funds-vault'), [OWNER, OWNER])
-        self.assertTrue(self.store.begin_send(self.store.claim()))
-        self.vault(5, 0, age=1000)
-        self.vault(6, line+1)
-        self.assertEqual(len(self.events('funds-vault')), 2)
-        self.vault(7, line)
-        self.vault(8, line+1)
-        self.assertEqual(len(self.events('funds-vault')), 4)
-        self.assertEqual(site_tasks.bark_mode('funds-vault'), 'active')
-        (self.root/'stusds-vault.off').touch()
-        self.assertFalse(self.store.begin_send(self.store.claim()))
-
-    def test_settings(self):
-        self.assertEqual(funds.settings(self.store), {'devices':2, 'thresholdWan':10, 'minRefillWbtc':'0', 'modes':dict.fromkeys(funds.LABELS,'active'), 'switches':dict.fromkeys(funds.SWITCHES,True)})
-        for invalid in (False, 0, -1, 1.2, 1000001):
-            with self.assertRaises(ValueError):
-                funds.settings(self.store, {'thresholdWan':invalid})
+    def test_retired_vault_never_queues_or_delivers(self):
         self.vault(1, 0)
-        self.vault(2, 100001 * WAD)
-        event = self.store.claim()
-        funds.settings(self.store, {'thresholdWan':3})
-        self.assertFalse(self.store.begin_send(event))
-        self.vault(2, 100001 * WAD)
+        self.vault(2, 200000 * WAD)
         self.assertIsNone(self.store.claim())
-        self.vault(3, 30000 * WAD)
-        self.vault(4, 30000 * WAD+1)
-        self.assertTrue(self.store.begin_send(self.store.claim()))
+        for value in ({'thresholdWan':3}, {'test':'funds-vault'}, {'rule':'funds-vault','mode':'critical'}):
+            with self.assertRaises(ValueError):
+                funds.settings(self.store,value)
+        device = self.store.db.execute('SELECT * FROM devices WHERE profile=? LIMIT 1',(OWNER,)).fetchone()
+        for rule in ('test','funds-vault'):
+            with self.store.db:
+                self.store.event(OWNER,rule,{'fundsTest':'funds-vault'},device,self.now)
+            self.assertFalse(self.store.begin_send(self.store.claim()))
+        self.assertNotIn('stusds-vault',funds.PORTS)
+        self.assertEqual(funds.settings(self.store)['switches'],dict.fromkeys(funds.SWITCHES,True))
 
     def test_each_manual_test_is_distinct_and_owner_only(self):
         for rule in funds.LABELS:
             self.assertEqual(funds.settings(self.store, {'test':rule}), {'queued':2})
             with self.assertRaises(ValueError):
                 funds.settings(self.store, {'test':rule})
-        self.assertEqual(self.events('test'), [OWNER]*6)
+        self.assertEqual(self.events('test'), [OWNER]*4)
         self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM funds_samples').fetchone()[0], 0)
         with patch.object(server, 'build_opener') as make:
             make.return_value.open.return_value.__enter__.return_value.read.return_value = b'{"code":200}'
-            for _ in range(6):
+            for _ in range(4):
                 event = self.store.claim()
                 event['secret'] = self.store.cipher.encrypt(b'synthetic-key').decode()
                 server.send_event(self.store,event)
@@ -125,21 +103,19 @@ class FundsTests(unittest.TestCase):
         for rule in funds.LABELS:
             with self.assertRaises(ValueError):
                 funds.settings(self.store,{'rule':rule,'mode':'critical-once'})
-        funds.settings(self.store,{'rule':'funds-vault','mode':'critical'})
+        funds.settings(self.store,{'rule':'funds-withdraw','mode':'critical'})
         funds.settings(self.store,{'minRefillWbtc':'0.12345678'})
         self.assertEqual(funds.settings(self.store)['modes']['funds-refill'],'active')
-        self.vault(1,0)
-        self.vault(2,100001*WAD)
-        for rule in ('funds-vault','funds-refill'):
+        for rule in ('funds-withdraw','funds-refill'):
             funds.settings(self.store,{'test':rule})
         with patch.object(server,'build_opener') as make:
             make.return_value.open.return_value.__enter__.return_value.read.return_value=b'{"code":200}'
-            for _ in range(6):
+            for _ in range(4):
                 event=self.store.claim()
                 event['secret']=self.store.cipher.encrypt(b'fixture').decode()
                 server.send_event(self.store,event)
                 body=json.loads(make.return_value.open.call_args.args[0].data)
-                if 'WBTC' in body['title']:
+                if '新增补币' in body['title']:
                     self.assertIn('模拟单笔补币 0.12345678 WBTC',body['body'])
                     self.assertEqual(body['level'],'active')
                     self.assertNotIn('call',body)
