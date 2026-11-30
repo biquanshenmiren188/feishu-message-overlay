@@ -1,18 +1,17 @@
-"""Owner-only Bark alerts derived from the two existing loopback collectors."""
+"""Owner-only Bark alerts derived from the WBTC loopback collector."""
 import json
 import os
 import re
 import time
 import secrets
-from datetime import datetime
 from urllib.request import urlopen
 
 import site_tasks
 
 URL = 'https://leida.shenmiren.work/radar/?panel=funds'
-LABELS = {'funds-vault': 'stUSDS 可提额度', 'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现'}
+LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现'}
 SWITCHES = ('funds-refill', 'funds-withdraw')
-PORTS = {'stusds-vault': 19166, 'htx-wbtc': 19165}
+PORTS = {'htx-wbtc': 19165}
 
 
 def owner():
@@ -22,7 +21,9 @@ def owner():
 
 def initialize(store):
     with store.lock, store.db:
-        store.db.execute('CREATE TABLE IF NOT EXISTS funds_settings (profile TEXT PRIMARY KEY, wan INTEGER NOT NULL)')
+        store.db.execute("""UPDATE events SET status='cancelled',error='stUSDS 已停用'
+            WHERE status IN ('queued','claimed','retry') AND
+            (rule_id='funds-vault' OR (rule_id='test' AND json_extract(payload,'$.fundsTest')='funds-vault'))""")
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_modes (profile TEXT, rule TEXT, mode TEXT NOT NULL, PRIMARY KEY(profile,rule))')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_refill_limits (profile TEXT PRIMARY KEY, units INTEGER NOT NULL)')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_switches (profile TEXT, rule TEXT, enabled INTEGER NOT NULL, changed REAL NOT NULL, PRIMARY KEY(profile,rule))')
@@ -99,8 +100,6 @@ def settings(store, value=None):
     if not profile:
         raise RuntimeError('未配置监控接收人')
     with store.lock, store.db:
-        row = store.db.execute('SELECT wan FROM funds_settings WHERE profile=?', (profile,)).fetchone()
-        wan = row[0] if row else 10
         if isinstance(value, dict) and set(value) == {'test'}:
             return test_notice(store, profile, value['test'])
         if isinstance(value, dict) and set(value) == {'minRefillWbtc'}:
@@ -121,24 +120,20 @@ def settings(store, value=None):
                 if not enabled:
                     store.cancel(profile, rule, '已关闭此 Bark 提醒')
         elif value is not None:
-            if not isinstance(value, dict) or set(value) != {'thresholdWan'} or type(value['thresholdWan']) is not int or not 1 <= value['thresholdWan'] <= 1000000:
-                raise ValueError('请输入 1 到 1000000 之间的整数，单位为万 USDS')
-            if value['thresholdWan'] != wan:
-                wan = value['thresholdWan']
-                store.db.execute('INSERT OR REPLACE INTO funds_settings VALUES (?,?)', (profile, wan))
-                store.db.execute("DELETE FROM funds_samples WHERE profile=? AND source='vault'", (profile,))
-                store.cancel(profile, 'funds-vault', '阈值已修改')
+            raise ValueError('未知的 WBTC 提醒设置')
         devices = store.db.execute('SELECT COUNT(*) FROM devices WHERE profile=?', (profile,)).fetchone()[0]
         switches = dict.fromkeys(SWITCHES, True)
         for rule, enabled in store.db.execute('SELECT rule,enabled FROM funds_switches WHERE profile=?', (profile,)):
             switches[rule] = bool(enabled)
-        return {'thresholdWan': wan, 'devices': devices, 'switches': switches,
+        return {'devices': devices, 'switches': switches,
                 'minRefillWbtc': format_wbtc(refill_limit(store,profile)),
                 'modes': {rule:delivery_mode(store,profile,rule) for rule in LABELS}}
 
 
 def observe(store, feature, frame, now):
     profile = owner()
+    if feature not in PORTS:
+        return
     since = site_tasks.enabled_since(feature)
     if not profile or now < since:
         return
@@ -162,22 +157,6 @@ def observe(store, feature, frame, now):
             for device in devices or [None]:
                 store.event(profile, rule, payload, device, now)
 
-        if feature == 'stusds-vault':
-            sample = frame.get('last')
-            if frame.get('health') != 'ok' or not sample:
-                return
-            stamp = datetime.fromisoformat(sample['time'].replace('Z', '+00:00')).timestamp()
-            if not -5 <= now - stamp <= 90 or stamp < since:
-                return
-            amount = int(sample['availableWei'])
-            row = store.db.execute('SELECT wan FROM funds_settings WHERE profile=?', (profile,)).fetchone()
-            threshold = row[0] if row else 10
-            above = amount > threshold * 10**22
-            previous = advance('vault', sample['block'], {'above': above})
-            if previous and previous['above'] is False and above:
-                notify('funds-vault', 'stUSDS 池内可提额度超过 ' + str(threshold) + ' 万 USDS',
-                       f'当前可提 {amount // 10**18:,} USDS · 以太坊区块 {sample["block"]}', stamp)
-            return
         channel = frame.get('channel') or {}
         checked = channel.get('checked', 0) / 1000
         status = channel.get('withdraw')
@@ -212,7 +191,7 @@ def watch(store):
             now = time.time()
             if now < due[feature] or now < site_tasks.enabled_since(feature):
                 continue
-            due[feature] = now + (2 if feature == 'stusds-vault' else 5)
+            due[feature] = now + 5
             try:
                 with urlopen(f'http://127.0.0.1:{port}/status', timeout=1) as response:
                     frame = json.loads(response.read(131072))

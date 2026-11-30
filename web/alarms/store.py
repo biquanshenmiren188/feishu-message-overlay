@@ -371,6 +371,8 @@ class Store:
                 return False
             device = self.db.execute('SELECT fingerprint FROM devices WHERE profile=? AND fingerprint=?', (row['profile'], row['fingerprint'])).fetchone()
             valid = row['expires'] > now and device and device['fingerprint'] == row['fingerprint']
+            if row['rule_id'] == 'funds-vault' or (row['rule_id'] == 'test' and json.loads(row['payload']).get('fundsTest') == 'funds-vault'):
+                valid = False
             if valid and row['rule_id'] in site_tasks.FUNDS:
                 valid = row['profile'] == funds_bark.owner() and row['at'] >= site_tasks.enabled_since(site_tasks.FUNDS[row['rule_id']])
                 if valid and row['rule_id'] == 'funds-refill':
