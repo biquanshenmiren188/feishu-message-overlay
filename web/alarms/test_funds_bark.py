@@ -99,6 +99,48 @@ class FundsTests(unittest.TestCase):
         frame(4,1)
         self.assertTrue(self.store.begin_send(self.store.claim()))
 
+    def test_upstream_and_relay_share_settings_and_keep_separate_cursors(self):
+        base = int(self.now) - 30
+        def event(i, units):
+            return dict(tx='0x'+format(i,'064x'), time=base+i, units=str(units))
+        def read(i, upstream, relay=()):
+            chain = dict(checked=(base+i)*1000, time=base+i, block=i, events=relay, upstreamEvents=upstream)
+            funds.observe(self.store,'htx-wbtc',{'chain':chain},self.now)
+        funds.settings(self.store,{'minRefillWbtc':'3'})
+        funds.settings(self.store,{'rule':'funds-refill','mode':'critical'})
+        historical = event(1,100*10**8)
+        read(2,[historical])
+        read(3,None)
+        arrivals = [event(5,3*10**8),event(4,100*10**8),event(3,1),historical]
+        read(6,arrivals,[event(6,4*10**8)])
+        read(6,arrivals)
+        read(7,arrivals)
+        titles = [json.loads(r[0])['title'] for r in self.store.db.execute('SELECT payload FROM events ORDER BY rowid')]
+        self.assertEqual(titles,['火币中转补币 4 WBTC']*2+['火币上游到账 100 WBTC']*2+['火币上游到账 3 WBTC']*2)
+        funds.settings(self.store,{'rule':'funds-refill','enabled':False})
+        read(8,[event(8,100*10**8)])
+        self.assertEqual(len(self.events('funds-refill')),6)
+        self.assertIsNone(self.store.claim())
+
+    def test_allocation_25_wbtc_without_relay_after_failed_read_queues_once_per_device(self):
+        t = int(self.now) - 40
+        tx = '0x'+'a'*64
+        event = dict(tx=tx,units='2500000000',time=t+3)
+        def sample(i, allocations):
+            chain = dict(checked=(t+i)*1000,time=t+i,block=i,events=[],upstreamEvents=[],allocationEvents=allocations)
+            funds.observe(self.store,'htx-wbtc',{'chain':chain},self.now)
+        funds.settings(self.store,{'minRefillWbtc':'3'})
+        sample(1,[])
+        sample(3,None)
+        sample(4,[event,event])
+        sample(5,[event])
+        payloads = [json.loads(row[0]) for row in self.store.db.execute('SELECT payload FROM events')]
+        self.assertEqual(len(payloads),2)
+        for p in payloads:
+            self.assertEqual(p['title'],'火币上游已拨款 25 WBTC')
+            self.assertIn(tx,p['body'])
+            self.assertIn('北京时间',p['body'])
+
     def test_modes_match_for_live_and_test(self):
         for rule in funds.LABELS:
             with self.assertRaises(ValueError):
