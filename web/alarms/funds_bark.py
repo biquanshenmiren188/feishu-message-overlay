@@ -168,18 +168,26 @@ def observe(store, feature, frame, now):
         checked = chain.get('checked', 0) / 1000
         if frame.get('chainError') or not -5 <= now - checked <= 120 or not -5 <= now - chain.get('time', 0) <= 240 or chain['time'] < since:
             return
-        # The collector publishes only confirmed blocks, in batches of up to 25 txs.
-        previous = advance('refill', chain['block'], {'time': chain['time']})
-        if previous:
+        def refill_events(events, previous, title, destination):
+            if not previous:
+                return
             seen = set()
-            for event in reversed(chain['events']):
+            for event in reversed(events):
                 tx = event['tx'].lower()
                 if previous['time'] < event['time'] <= chain['time'] and re.fullmatch(r'0x[0-9a-f]{64}', tx) and tx not in seen:
                     seen.add(tx)
                     units = int(event['units'])
                     if units > 0 and units >= refill_limit(store,profile):
                         amount = format_wbtc(units)
-                        notify('funds-refill', f'火币补币 {amount} WBTC', f'{amount} WBTC · 交易 {tx}', event['time'], refillUnits=units)
+                        notify('funds-refill', f'{title} {amount} WBTC', f'{amount} WBTC · {destination} · 交易 {tx}', event['time'], refillUnits=units)
+
+        previous = advance('refill', chain['block'], {'time': chain['time']})
+        refill_events(chain['events'], previous, '火币中转补币', '中转地址 0x663d…5826')
+        upstream = chain.get('upstreamEvents')
+        if isinstance(upstream, list):
+            cursor = advance('upstream', chain['block'], {'time': chain['time']})
+            if cursor is not None:
+                refill_events(upstream, cursor or previous, '火币上游到账', '上游资金钱包 0x2906…715a')
 
 
 def watch(store):
@@ -194,7 +202,7 @@ def watch(store):
             due[feature] = now + 5
             try:
                 with urlopen(f'http://127.0.0.1:{port}/status', timeout=1) as response:
-                    frame = json.loads(response.read(131072))
+                    frame = json.load(response)
                 observe(store, feature, frame, time.time())
             except (OSError, ValueError, KeyError, TypeError):
                 continue
