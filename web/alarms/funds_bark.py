@@ -4,6 +4,7 @@ import os
 import re
 import time
 import secrets
+from datetime import datetime, timedelta, timezone
 from urllib.request import urlopen
 
 import site_tasks
@@ -179,15 +180,21 @@ def observe(store, feature, frame, now):
                     units = int(event['units'])
                     if units > 0 and units >= refill_limit(store,profile):
                         amount = format_wbtc(units)
-                        notify('funds-refill', f'{title} {amount} WBTC', f'{amount} WBTC · {destination} · 交易 {tx}', event['time'], refillUnits=units)
+                        clock = datetime.fromtimestamp(event['time'], timezone(timedelta(hours=8))).strftime('%m/%d %H:%M:%S')
+                        notify('funds-refill', f'{title} {amount} WBTC', f'{amount} WBTC · {destination} · 北京时间 {clock} · 交易 {tx}', event['time'], refillUnits=units)
 
         previous = advance('refill', chain['block'], {'time': chain['time']})
         refill_events(chain['events'], previous, '火币中转补币', '中转地址 0x663d…5826')
-        upstream = chain.get('upstreamEvents')
-        if isinstance(upstream, list):
-            cursor = advance('upstream', chain['block'], {'time': chain['time']})
+        for source, title, destination in (
+            ('upstream', '火币上游到账', '上游资金钱包 0x2906…715a'),
+            ('allocation', '火币上游已拨款', '上游 0x2906…715a → 拨款地址 0x8fca…90b8'),
+        ):
+            events = chain.get(source + 'Events')
+            if not isinstance(events, list):
+                continue
+            cursor = advance(source, chain['block'], {'time': chain['time']})
             if cursor is not None:
-                refill_events(upstream, cursor or previous, '火币上游到账', '上游资金钱包 0x2906…715a')
+                refill_events(events, cursor or previous, title, destination)
 
 
 def watch(store):
