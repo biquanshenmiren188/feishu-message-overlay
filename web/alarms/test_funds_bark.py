@@ -99,6 +99,21 @@ class FundsTests(unittest.TestCase):
         frame(4,1)
         self.assertTrue(self.store.begin_send(self.store.claim()))
 
+    def test_flow_journal_handles_reverse_and_multiple_payout_logs_without_replaying_history(self):
+        t = int(self.now)-30
+        def entry(index,kind,when):
+            return dict(tx='0x'+'a'*64,index=index,time=t+when,kind=kind,units='300000000',
+                        **{'from':'0x'+'b'*40,'to':'0x'+'c'*40})
+        def sample(i, journal):
+            funds.observe(self.store,'htx-wbtc',{'chain':dict(checked=(t+i)*1000,time=t+i,block=i,
+                events=[],journal=journal)},self.now)
+        sample(1,[entry(0,'return',1)])
+        sample(2,None)
+        logs=[entry(1,'forward',2),entry(2,'return',2),entry(3,'distribution',3),entry(3,'distribution',3)]
+        sample(3,logs)
+        sample(4,logs)
+        self.assertEqual(len(self.events('funds-refill')),4)
+
     def test_upstream_and_relay_share_settings_and_keep_separate_cursors(self):
         base = int(self.now) - 30
         def event(i, units):
