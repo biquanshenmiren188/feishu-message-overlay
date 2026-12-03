@@ -258,6 +258,42 @@ class PriceAlertTests(unittest.TestCase):
         self.update_price('4','1.0026')
         self.assertIsNotNone(self.store.claim())
 
+    def test_quote_gap_passive_once_recovers_and_exports_only_active_targets(self):
+        folder=alerts.ROUND_HISTORY.parent
+        monitor=alerts.QuoteMonitor(folder/'targets.json')
+        t=time.time()
+        with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db, db:
+            db.execute("CREATE TABLE quote_rounds(captured REAL, venues INTEGER, second_raw TEXT)")
+        def check(at):
+            with patch('time.time',return_value=t+at):
+                monitor.tick(self.store)
+        def notices():
+            return self.store.db.execute("SELECT * FROM events WHERE profile='alice' AND rule_id=?",(alerts.RULE,)).fetchall()
+        check(0)
+        self.assertCountEqual(json.loads((folder/'targets.json').read_text()),["1002600000000000000","1004000000000000000"])
+        check(59.9)
+        self.assertFalse(notices())
+        check(60)
+        check(89)
+        self.assertEqual(len(notices()),1)
+        with patch('time.time',return_value=t+90),patch('server.build_opener') as opener:
+            opener.return_value.open.side_effect=lambda req,timeout:io.BytesIO(b'{"code":200}')
+            send_event(self.store,self.store.claim())
+            body=json.loads(opener.return_value.open.call_args.args[0].data)
+            self.assertEqual(body['level'],'passive')
+            self.assertFalse({'sound','call','volume'} & body.keys())
+        with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db, db:
+            db.execute("INSERT INTO quote_rounds VALUES(?,2,'1000')",(t+92,))
+        check(92)
+        self.assertFalse(alerts.valid_delivery(self.store,'alice',json.loads(notices()[0]['payload'])))
+        check(151)
+        self.assertEqual(len(notices()),1)
+        check(152.1)
+        self.assertEqual(len(notices()),2)
+        alerts.configure(self.store,'bob',dict(masterEnabled=False,revision=1))
+        check(154)
+        self.assertEqual(json.loads((folder/'targets.json').read_text()),["1002600000000000000"])
+
     def test_replay_crossing_gap_and_dip_with_atomic_cursor(self):
         with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db, db:
             db.execute("CREATE TABLE quote_rounds(captured REAL, second_raw TEXT, venue TEXT, quoted_at REAL,venues INTEGER DEFAULT 2,best_raw TEXT)")

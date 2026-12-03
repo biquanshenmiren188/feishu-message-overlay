@@ -1,4 +1,5 @@
 """Isolated alarm service. Existing Web Push is used only for bearer authentication."""
+from pathlib import Path
 import json
 import os
 import re
@@ -40,11 +41,14 @@ def send_event(store, event, market=None):
     body = {k: payload[k] for k in ('id', 'title', 'body', 'group', 'level', 'url')}
     mode = payload.get('testMode') if event['rule_id'] == 'test' else None
     mode = mode or site_tasks.bark_mode(event['rule_id'])
-    body['level'] = 'active' if mode == 'active' else 'critical'
-    if body['level'] == 'critical':
-        body['volume'] = 5
-    if mode == 'critical':
-        body['call'] = '1'
+    if event['rule_id']==tbtc_alert.RULE and 'quoteGapAt' in payload:
+        body['level'] = 'passive'
+    else:
+        body['level'] = 'active' if mode == 'active' else 'critical'
+        if body['level'] == 'critical':
+            body['volume'] = 5
+        if mode == 'critical':
+            body['call'] = '1'
     body.update(device_key=store.cipher.decrypt(event['secret'].encode()).decode(), isArchive='1')
     req = Request('https://api.day.app/push', data=json.dumps(body, ensure_ascii=False).encode(), headers={'Content-Type': 'application/json'}, method='POST')
     if event['rule_id']==tbtc_alert.SALE_RULE:
@@ -192,12 +196,18 @@ def main():
                 print('watch:', type(exc).__name__, flush=True)
             time.sleep(.5)
 
+    monitor = tbtc_alert.QuoteMonitor(Path(os.environ.get('RADAR_ALARMS_STATE','/var/lib/radar-alarms')) /
+                                      'quote-monitor' / 'targets.json')
     def watch_tbtc_prices():
         while True:
             try:
                 tbtc_alert.tick_prices(store)
             except Exception as exc:
                 print('tbtc price reader:', type(exc).__name__, flush=True)
+            try:
+                monitor.tick(store)
+            except Exception as exc:
+                print('tbtc quote monitor:', type(exc).__name__, flush=True)
             time.sleep(.5)
 
     def deliver():

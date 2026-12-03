@@ -34,6 +34,8 @@ def initialize(store):
         store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_price_alerts(
             profile TEXT PRIMARY KEY,target TEXT,revision INTEGER NOT NULL,last_sample TEXT,
             hits INTEGER NOT NULL DEFAULT 0, fired INTEGER NOT NULL DEFAULT 0)""")
+        store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_quote_health(
+            profile TEXT PRIMARY KEY,since REAL NOT NULL,warned REAL NOT NULL DEFAULT 0)""")
         columns={r['name'] for r in store.db.execute('PRAGMA table_info(tbtc_price_alerts)')}
         if 'master_enabled' not in columns:
             store.db.execute('ALTER TABLE tbtc_price_alerts ADD COLUMN master_enabled INTEGER NOT NULL DEFAULT 1')
@@ -77,11 +79,12 @@ def sample(now):
     try:
         book = json.loads(SNAPSHOT.read_bytes())
         row = next(r for r in book['quotes'] if r['currency']=='cbBTC' and r['size']==1 and not r['reverse'])
-        fallback = 'single' if row.get('venueCount')==1 else 'second'
-        quote = row.get('selected') or row[fallback]
+        if row.get('venueCount',2)<2 or row.get('alertSample') is False:
+            return None
+        quote = row['second']
         at, raw = quote['at'], int(quote['rawOut'])
-        if raw > 0 and 0 <= now-at < 9 and now<quote['validUntil'] and 0 <= now-book['time'] < 9:
-            return Decimal(raw).scaleb(-18),quote['venue'],at,quote.get('mode',fallback)
+        if raw > 0 and 0 <= now-at and now<quote['validUntil'] and 0 <= now-book['time'] < 12:
+            return Decimal(raw).scaleb(-18),quote['venue'],at,'second'
     except (OSError, ValueError, KeyError, StopIteration, TypeError):
         pass
     return None
@@ -458,6 +461,66 @@ def price_rounds(reader, after, through):
     return reader.execute(query+" ORDER BY captured LIMIT 256",bounds).fetchall()
 
 
+class QuoteMonitor:
+    def __init__(self, target_file):
+        self.target_file = target_file
+        self.targets = None
+        self.exported = 0
+
+    def export(self, targets, now):
+        if self.targets == targets and now-self.exported < 10:
+            return
+        pending = self.target_file.with_suffix('.tmp')
+        pending.write_text(json.dumps(targets))
+        pending.chmod(0o640)
+        pending.replace(self.target_file)
+        self.targets, self.exported = targets, now
+
+    def tick(self, store):
+        now = time.time()
+        enabled = max(site_tasks.since(RULE),site_tasks.enabled_since('quotes'))
+        with store.lock, store.db:
+            rules = store.db.execute("""SELECT profile,target,bark_enabled,master_since
+                FROM tbtc_price_alerts WHERE master_enabled AND target IS NOT NULL
+                AND (page_enabled OR bark_enabled)""").fetchall() if now>=enabled else []
+            targets = sorted({str(int(Decimal(rule['target'])*10**18)) for rule in rules})
+            self.export(targets, now)
+            subscribed = {rule['profile']:rule for rule in rules if rule['bark_enabled']}
+            states = {r['profile']:r for r in store.db.execute("SELECT * FROM tbtc_quote_health")}
+            for profile in states.keys()-subscribed.keys():
+                store.db.execute("DELETE FROM tbtc_quote_health WHERE profile=?", (profile,))
+            if not subscribed:
+                return
+            latest = 0
+            search_since = min([now-60] + [r['warned'] for r in states.values() if r['warned']])
+            if ROUND_HISTORY.is_file():
+                try:
+                    with closing(sqlite3.connect(ROUND_HISTORY.as_uri()+'?mode=ro',uri=True,timeout=.1)) as reader:
+                        row = reader.execute("""SELECT captured FROM quote_rounds WHERE captured>=?
+                            AND captured<=? AND venues>=2 AND second_raw IS NOT NULL
+                            ORDER BY captured DESC LIMIT 1""",(search_since,now)).fetchone()
+                        latest = row[0] if row else 0
+                except sqlite3.OperationalError:
+                    # A missing/unreadable collector cannot confirm the target either.
+                    latest = 0
+            for profile,rule in subscribed.items():
+                state = states.get(profile)
+                if state is None:
+                    store.db.execute("INSERT INTO tbtc_quote_health VALUES(?,?,0)",(profile,now))
+                    continue
+                since = max(state['since'], enabled, rule['master_since'])
+                if latest>since and latest>state['warned']:
+                    store.db.execute("UPDATE tbtc_quote_health SET since=?,warned=0 WHERE profile=?",
+                                     (max(since,latest),profile))
+                elif not state['warned'] and now-max(since,latest)>=60:
+                    payload = dict(title='tBTC 报价源不足',body='已连续 60 秒没有同轮两家有效报价，到价提醒暂时无法确认。恢复后自动继续。',
+                                   group='tBTC 报价状态',level='passive',target=rule['target'],
+                                   quoteGapAt=now,url='https://leida.shenmiren.work/radar/tbtc/')
+                    for device in store.db.execute("SELECT * FROM devices WHERE profile=?",(profile,)).fetchall():
+                        store.event(profile,RULE,payload,device,now)
+                    store.db.execute("UPDATE tbtc_quote_health SET warned=? WHERE profile=?",(now,profile))
+
+
 def tick_prices(store):
     now = time.time()
     start = site_tasks.since(RULE)
@@ -470,7 +533,7 @@ def tick_prices(store):
                 rounds=price_rounds(reader,max(start, min(r['round_cursor'] for r in rules)),now)
             if not rounds:return
             samples=[(captured,Decimal(raw).scaleb(-18),venue,at,mode)
-                     for captured,raw,venue,at,mode in rounds if raw is not None and venue and at is not None]
+                     for captured,raw,venue,at,mode in rounds if mode=='second' and raw is not None and venue and at is not None]
             through=rounds[-1][0]
         else:
             # Keep reading the live snapshot when running with the previous collector.
@@ -509,4 +572,9 @@ def tick(store):
 
 def valid_delivery(store, profile, payload):
     row=store.db.execute('SELECT target FROM tbtc_price_alerts WHERE profile=? AND master_enabled=1 AND bark_enabled=1',(profile,)).fetchone()
-    return bool(row and row['target'] and row['target']==payload.get('target'))
+    if not row or not row['target'] or row['target']!=payload.get('target'):
+        return False
+    if 'quoteGapAt' in payload:
+        state=store.db.execute("SELECT warned FROM tbtc_quote_health WHERE profile=?",(profile,)).fetchone()
+        return bool(state and state['warned']==payload['quoteGapAt'])
+    return True
