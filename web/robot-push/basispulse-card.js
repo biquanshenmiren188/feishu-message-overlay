@@ -13,6 +13,57 @@ function showDetails(title,text,opener) {
   close.onclick=()=>dialog.close();dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
   dialog.addEventListener('close',()=>{dialog.remove();opener?.focus({preventScroll:true});});dialog.showModal();
 }
+function transferTable(matrix, el, exchangeLabel, clock) {
+  const section = el('section', 'bp-transfer bp-transfer-labels');
+  const table = el('table', 'bp-transfer-table');
+  table.setAttribute('aria-label', '现货充提，每条链左侧为充值，右侧为提现');
+  const header = el('tr');
+  for (const name of ['交易所', ...matrix.chains]) {
+    const cell = el('th', '', name);
+    cell.scope = 'col';
+    header.append(cell);
+  }
+  const head = el('thead');
+  head.append(header);
+  const body = el('tbody');
+  const labels = {
+    open: ['可充', '可提'], closed: ['停充', '停提'], unknown: '未知',
+    supported: '支持', delayed: '延迟', congested: '拥堵', restricted: '受限'
+  };
+  for (const row of matrix.rows) {
+    const tr = el('tr');
+    const venue = el('th', '', exchangeLabel(row.exchange));
+    venue.scope = 'row';
+    tr.append(venue);
+    if (row.noSpot) {
+      const cell = el('td', 'bp-transfer-none', '无现货');
+      cell.colSpan = matrix.chains.length;
+      tr.append(cell);
+    } else {
+      row.cells.forEach((states, index) => {
+        const cell = el('td');
+        const pair = el('div', 'bp-transfer-pair');
+        const chain = matrix.chains[index];
+        states.forEach((state, side) => {
+          const label = labels[state] ?? '未知';
+          const text = Array.isArray(label) ? label[side] : label;
+          const badge = el('span', 'bp-transfer-' + state, text);
+          const description = state === 'supported' ? '仅支持，未确认开放' : text;
+          const title = row.exchange + ' ' + chain + ' ' + (side ? '提现' : '充值') + '：' + description;
+          badge.setAttribute('aria-label', title);
+          badge.title = row.supplements?.get(chain)?.[side] ? title + ' · 源站充提补充 · ' + clock(row.supplementAt) : title;
+          pair.append(badge);
+        });
+        cell.append(pair);
+        tr.append(cell);
+      });
+    }
+    body.append(tr);
+  }
+  table.append(head, body);
+  section.append(table);
+  return section;
+}
 export function cardNode(c, matrix) {
   const d=c.data, detail=d.details || {}, legs=detail.legs || [], card=el('article','bp-card');card.dataset.id=d.id;card.classList.toggle('bp-gc-both',gcBothLegs(d));
   const rank=d.v2Residual?.level;card.dataset.rank=number(rank)?String(rank):'unknown';card.dataset.tone=residualTone(rank);
@@ -42,16 +93,7 @@ export function cardNode(c, matrix) {
   const notice=el('div',warnings.length?'bp-period-warning':'bp-warning-space',warnings.join(' · '));
   if(warnings.length)notice.setAttribute('aria-label',warnings.join(' · '));else notice.setAttribute('aria-hidden','true');
   card.append(notice);
-  const transfer=el('section','bp-transfer'), heading=el('div','bp-transfer-heading');
-  heading.append(el('strong','','现货充提'),el('span','','充 / 提 · ✓开 ×关 ?未知 —无数据'));
-  const noSpot=matrix.rows.filter(r=>r.noSpot).map(r=>r.exchange).join(' / ');if(noSpot)heading.append(el('span','','无现货'));
-  transfer.append(heading);const table=el('table','bp-transfer-table');table.setAttribute('aria-label','链与充提状态');
-  const thead=el('thead'),tr=el('tr');tr.append(el('th','','链'));for(const chain of matrix.chains)tr.append(el('th','',chain));thead.append(tr);table.append(thead);
-  const tbody=el('tbody'),symbols={open:'✓',closed:'×',unknown:'?',none:'—',supported:'支持',delayed:'延迟',congested:'拥堵',restricted:'受限'},labels={open:'开放',closed:'关闭',unknown:'未知',none:'无现货',supported:'仅支持，未确认开放',delayed:'延迟',congested:'拥堵',restricted:'受限'};
-  for(const row of matrix.rows){const tr=el('tr'),th=el('th','',exchangeLabel(row.exchange));th.scope='row';tr.append(th);
-    row.cells.forEach((pair,index)=>{const td=el('td'),group=el('div','bp-transfer-pair');pair.forEach((s,i)=>{const cell=el('span',`bp-transfer-${s}`,symbols[s]);const label=`${row.exchange} ${matrix.chains[index]} ${i?'提现':'充值'}：${labels[s]}`;cell.title=label+(row.supplements?.get(matrix.chains[index])?.[i]?` · 源站充提补充 · ${clock(row.supplementAt)}`:'');cell.setAttribute('aria-label',label);group.append(cell);});td.append(group);tr.append(td);});tbody.append(tr);
-  }table.append(tbody);transfer.append(table);
-  card.append(transfer);
+  card.append(transferTable(matrix, el, exchangeLabel, clock));
   const footer=el('footer','bp-card-foot'), copy=el('button','','复制');copy.type='button';copy.dataset.action='copy';copy.title='复制 ASTRO-QUICK-COPY 代码';
   const strategyPayload=strategyCopy(d);
   const copyKind=strategyPayload?'策略代码':'卡片文字';

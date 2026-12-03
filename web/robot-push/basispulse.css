@@ -12,3 +12,12 @@
 
 /* Both legs support GC: outline only the copy action, preserving card colors. */
 .bp-card.bp-gc-both [data-action="copy-gc"]{border:3px solid #008b6b!important;color:#007453!important;padding-block:0!important;line-height:14px!important;box-sizing:border-box}
+
+/* Compact deposit and withdrawal labels on BOT cards. */
+.bp-card .bp-transfer-labels{min-width:0;max-width:100%;overflow-x:auto}
+.bp-card .bp-transfer-labels table{width:100%;table-layout:auto}
+.bp-card .bp-transfer-labels .bp-transfer-pair{display:flex;justify-content:center;gap:2px;white-space:nowrap}
+.bp-card .bp-transfer-labels .bp-transfer-pair span{display:inline-block;border-radius:3px;padding:0 2px;font:600 11px/16px Arial,"Microsoft YaHei",sans-serif;color:#855108;background:#fff2d7}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-open{color:#135c36;background:#def3e5}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-closed{color:#95202c;background:#ffe4e7}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-unknown{color:#526174;background:#edf0f4}
