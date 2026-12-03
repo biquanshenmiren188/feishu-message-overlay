@@ -169,19 +169,25 @@ def observe(store, feature, frame, now):
         checked = chain.get('checked', 0) / 1000
         if frame.get('chainError') or not -5 <= now - checked <= 120 or not -5 <= now - chain.get('time', 0) <= 240 or chain['time'] < since:
             return
-        def refill_events(events, previous, title, destination):
+        def refill_events(events, previous, title, destination, *, journal=False):
             if not previous:
                 return
             seen = set()
             for event in reversed(events):
                 tx = event['tx'].lower()
-                if previous['time'] < event['time'] <= chain['time'] and re.fullmatch(r'0x[0-9a-f]{64}', tx) and tx not in seen:
-                    seen.add(tx)
+                key = (tx, event['index']) if journal else tx
+                if previous['time'] < event['time'] <= chain['time'] and re.fullmatch(r'0x[0-9a-f]{64}', tx) and key not in seen:
+                    seen.add(key)
                     units = int(event['units'])
                     if units > 0 and units >= refill_limit(store,profile):
                         amount = format_wbtc(units)
                         clock = datetime.fromtimestamp(event['time'], timezone(timedelta(hours=8))).strftime('%m/%d %H:%M:%S')
-                        notify('funds-refill', f'{title} {amount} WBTC', f'{amount} WBTC · {destination} · 北京时间 {clock} · 交易 {tx}', event['time'], refillUnits=units)
+                        route = destination
+                        heading = title
+                        if journal:
+                            heading = {'distribution':'火币分发转出','return':'火币内部回流','internal':'火币内部调拨'}[event['kind']]
+                            route = ' → '.join(event[k][:6]+'…'+event[k][-4:] for k in ('from','to'))
+                        notify('funds-refill', f'{heading} {amount} WBTC', f'{amount} WBTC · {route} · 北京时间 {clock} · 交易 {tx}', event['time'], refillUnits=units)
 
         previous = advance('refill', chain['block'], {'time': chain['time']})
         refill_events(chain['events'], previous, '火币中转补币', '中转地址 0x663d…5826')
@@ -195,6 +201,12 @@ def observe(store, feature, frame, now):
             cursor = advance(source, chain['block'], {'time': chain['time']})
             if cursor is not None:
                 refill_events(events, cursor or previous, title, destination)
+
+        journal = chain.get('journal')
+        if isinstance(journal, list):
+            cursor = advance('wbtc-flow-journal', chain['block'], {'time': chain['time']})
+            extra = [e for e in journal if e.get('kind') in ('return','internal','distribution')]
+            refill_events(extra, cursor, '', '', journal=True)
 
 
 def watch(store):
