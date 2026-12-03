@@ -18,6 +18,9 @@ class PriceAlertTests(unittest.TestCase):
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        switches = patch.object(alerts.site_tasks, 'ROOT', Path(temp.name) / 'features')
+        switches.start()
+        self.addCleanup(switches.stop)
         history_patch=patch.object(alerts,'ROUND_HISTORY',Path(temp.name)/'rounds.sqlite')
         history_patch.start()
         self.addCleanup(history_patch.stop)
