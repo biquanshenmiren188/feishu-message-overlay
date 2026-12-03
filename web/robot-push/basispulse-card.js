@@ -18,7 +18,7 @@ function transferTable(matrix, el, exchangeLabel, clock) {
   const table = el('table', 'bp-transfer-table');
   table.setAttribute('aria-label', '现货充提，每条链左侧为充值，右侧为提现');
   const header = el('tr');
-  for (const name of ['交易所', ...matrix.chains]) {
+  for (const name of ['交易所', '接口通道及充提状态']) {
     const cell = el('th', '', name);
     cell.scope = 'col';
     header.append(cell);
@@ -35,34 +35,32 @@ function transferTable(matrix, el, exchangeLabel, clock) {
     const venue = el('th', '', exchangeLabel(row.exchange));
     venue.scope = 'row';
     tr.append(venue);
-    if (row.noSpot) {
-      const cell = el('td', 'bp-transfer-none', '无现货');
-      cell.colSpan = matrix.chains.length;
-      tr.append(cell);
+    const cell = el('td');
+    if (row.noSpot || !row.channels.length) {
+      cell.textContent = row.noSpot ? '无现货' : '未知';
+      cell.className = 'bp-transfer-none';
     } else {
-      row.cells.forEach((states, index) => {
-        const cell = el('td');
-        const pair = el('div', 'bp-transfer-pair');
-        const chain = matrix.chains[index];
+      const routes = el('div', 'bp-venue-routes');
+      for (const {name, pair:states} of row.channels) {
+        const group = el('span','bp-route');
+        const routeName = row.exchange === 'GATE' && row.coin === 'EVAA' && name === 'TON' ? 'TON（memo）' : name;
+        group.append(el('span','bp-route-name',routeName));
+        const pair = el('span','bp-transfer-pair');
         states.forEach((state, side) => {
           const label = labels[state] ?? '未知';
           const text = Array.isArray(label) ? label[side] : label;
-          const badge = el('span', 'bp-transfer-' + (text === '未知' ? 'unknown' : state), text);
+          const badge = el('span','bp-transfer-' + (text === '未知' ? 'unknown' : state),text);
           const description = state === 'supported' ? '未知（名单已收录，实时状态未确认）' : text;
-          const title = row.exchange + ' ' + chain + ' ' + (side ? '提现' : '充值') + '：' + description;
-          const channels = chain === 'TON' && row.tonChannels ? row.tonChannels.map(route => {
-            const label = labels[route.pair[side]] ?? '未知';
-            return route.name + '：' + (Array.isArray(label) ? label[side] : label);
-          }).join('；') : '';
-          const detail = channels ? title + '（' + channels + '）' : title;
-          badge.setAttribute('aria-label', detail);
-          badge.title = row.supplements?.get(chain)?.[side] ? detail + ' · 源站充提补充 · ' + clock(row.supplementAt) : detail;
+          badge.title = row.exchange + ' ' + routeName + ' ' + (side ? '提现' : '充值') + '：' + description;
+          badge.setAttribute('aria-label',badge.title);
           pair.append(badge);
         });
-        cell.append(pair);
-        tr.append(cell);
-      });
+        group.append(pair);
+        routes.append(group);
+      }
+      cell.append(routes);
     }
+    tr.append(cell);
     body.append(tr);
   }
   table.append(head, body);
@@ -106,7 +104,7 @@ export function cardNode(c, matrix) {
   copy.setAttribute('aria-live','polite');
   copy.onclick=async()=>{
     // Read the displayed status at click time: retained cards can expire without rebuilding.
-    const payload=strategyPayload || [...card.children].filter(n=>n!==footer).map(n=>n.innerText).filter(Boolean).join('\n')+`\n更新时间：${clock(d.updatedAt)}`+(safeRadar(d.radarUrl)?`\n${safeRadar(d.radarUrl)}`:'');
+    const payload=strategyPayload || [...card.children].filter(n=>n!==footer&&!n.classList.contains('bp-row')).map(n=>n.innerText).filter(Boolean).join('\n')+`\n更新时间：${clock(d.updatedAt)}`+(safeRadar(d.radarUrl)?`\n${safeRadar(d.radarUrl)}`:'');
     try{if(!await copyText(payload))return;copy.textContent='已复制';copy.setAttribute('aria-label',`${copyKind}已复制`);copy.title='复制成功';}
     catch{copy.textContent='重试复制';copy.setAttribute('aria-label',`${copyKind}复制失败，请重试`);copy.title='复制未成功，请再点一次';}
   };

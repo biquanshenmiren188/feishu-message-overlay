@@ -30,10 +30,9 @@ def replace_matrix(bundle, module):
 def prepare(html, bundle, url):
     if bundle.count('function transferTable(') != 1:
         raise ValueError('Unexpected transfer renderer baseline')
-    model = (SOURCE / 'basispulse-card-model.js').read_text(encoding='utf8').split('export function periodWarning')[0]
     matrix = (SOURCE / 'basispulse-transfers.js').read_text(encoding='utf8')
     matrix = matrix[matrix.index('export function transferCoin'):matrix.index('export function createRadarTransfers')]
-    module = (model + '\n' + matrix).replace('export function ', 'function ')
+    module = '// Parse only explicit transfer channel records.\n' + matrix.replace('export function ', 'function ')
     bundle = replace_matrix(bundle, module)
     card = (SOURCE / 'basispulse-card.js').read_text(encoding='utf8')
     renderer = card[card.index('function transferTable('):card.index('export function cardNode')].strip()
