@@ -66,11 +66,11 @@ test('source residual color boundaries preserve all five tiers',()=>{
  for(const [level,tone] of [[null,'grey'],[NaN,'grey'],[0,'grey'],[1,'grey'],[2,'blue'],[3,'blue'],[4,'yellow'],[5,'yellow'],[6,'orange'],[9,'orange'],[10,'red'],[81,'red']])assert.equal(residualTone(level),tone);
 });
 
-test('TON full name and ticker merge into a single chain column',()=>{
- const m=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'可用',withdraw:'可用'}])]);
- assert.deepEqual(m.chains,['TON']);assert.deepEqual(m.rows[0].cells,[['open','open']]);
- const conflict=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'暂停',withdraw:'可用'}])]);
- assert.deepEqual(conflict.rows[0].cells,[['unknown','open']]);
+test('Non-Gate TON full name and ticker merge into a single chain column',()=>{
+ const m=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'可用',withdraw:'可用'}],{exchange:'binance'})]);
+ assert.deepEqual(m.chains,['TON']);assert.deepEqual(m.rows[1].cells,[['open','open']]);
+ const conflict=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'暂停',withdraw:'可用'}],{exchange:'binance'})]);
+ assert.deepEqual(conflict.rows[1].cells,[['unknown','open']]);
 });
 
 test('news summaries preserve postponed and uncertain notices alongside funding warnings',()=>{
@@ -153,20 +153,20 @@ test('FS GC copies BERA HL/Bitget and never converts the borrowing spot leg',()=
   d.details.legs[1].symbol='BERAUSDT';d.details.legs[1].spot=false;assert.equal(gcStrategyCopy(d),null);
  }
 });
-test('Gate TON shows an available channel in either direction and retains the individual states',()=>{
+test('Gate TON memo and GRAM keep separate columns and independent direction states',()=>{
  const w={key:'gate:ABC',text:'Gate【官方｜12:00】：充关/提关 TON；充关/提开 GRAM；充开/提关 BSC',
    checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
  const result=radarMatrix(legs,()=>null,now,[w]);
- assert.deepEqual(result.chains,['TON','BNB']);
- assert.deepEqual(result.rows[0].cells,[['closed','open'],['open','closed']]);
- assert.deepEqual(result.rows[0].tonChannels,[{name:'GRAM',pair:['closed','open']},{name:'TON memo',pair:['closed','closed']}]);
- assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'未知',withdraw:'暂停'},{chain:'TON',deposit:'暂停',withdraw:'暂停'}])]).rows[0].cells,[['unknown','closed']]);
+ assert.deepEqual(result.chains,['TON memo','GRAM','BNB']);
+ assert.deepEqual(result.rows[0].cells,[['closed','closed'],['closed','open'],['open','closed']]);
+
+ assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'未知',withdraw:'暂停'},{chain:'TON',deposit:'暂停',withdraw:'暂停'}])]).rows[0].cells,[['unknown','closed'],['closed','closed']]);
  assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'可用',withdraw:'可用'}],{exchange:'binance'})]).chains,['GRAM']);
 });
 test('official network aliases align across venues but different transfer channels remain distinct',()=>{
  const open=chain=>({chain,deposit:'可用',withdraw:'可用'});
  const m=matrix([data(['ARBEVM','OPETH','TRX','SOL','BASEEVM','AVAX_C'].map(open)),data(['Arbitrum One','Optimism','Tron (TRC20)','Solana','Base','AVAX C-Chain','Arbitrum Nova','Optimism (USDT0)','Bitcoin','BTC (SegWit)','Lightning Network','Avalanche'].map(open),{exchange:'binance'})]);
- assert.deepEqual(m.chains,['Arbitrum One','Optimism','TRX','SOL','BASE','Avalanche C-Chain','Arbitrum Nova','Optimism (USDT0)','BTC','BTC (SegWit)','Lightning','Avalanche']);
+ assert.deepEqual(m.chains,['Arbitrum One','Optimism','TRX','SOL','BASE','Avalanche C-Chain','Arbitrum Nova','Optimism (USDT0)','BTC','Avalanche']);
  assert.ok(m.rows[1].cells.every(pair=>pair[0]==='open'));
 });
 test('a retired Binance BNB entry cannot suppress BEP20 in the same wallet message',()=>{
@@ -180,4 +180,16 @@ test('OKX native spot and swap IDs resolve the exact wallet evidence used on liv
  assert.equal(radarMatrix([swap],()=>null,now,[w]).rows[0].noSpot,true);
  assert.equal(transferCoin({...swap,symbol:'1000RATS-USDT',spot:true}),'1000RATS');
  for(const symbol of ['VANA-USD-SWAP','VANA-USDT-261225','VANA-USDT'])assert.equal(transferCoin({...swap,symbol}),null);
+});
+
+test('Bitcoin aliases use the normal per-direction conflict rule and Lightning is excluded on both paths',()=>{
+ const chains=['Bitcoin','BTC (SegWit)','Lightning Network','BTC-Lightning','LIGHTNING'];
+ const direct=matrix([data(chains.map((chain,i)=>({chain,deposit:'可用',withdraw:i===1?'暂停':'可用'})))]);
+ const wallet={key:'gate:ABC',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString(),refreshFailed:false,
+   text:'【官方｜Gate】：充开/提开 BTC,Lightning Network,BTC-Lightning；充开/提关 SEGWITBTC'};
+ const snapshot=radarMatrix(legs,()=>null,now,[wallet]);
+ for (const m of [direct,snapshot]) {
+   assert.deepEqual(m.chains,['BTC']);
+   assert.deepEqual(m.rows[0].cells,[['open','unknown']]);
+ }
 });

@@ -5,8 +5,8 @@ const networkAliases = new Map(Object.entries({
   BNB: ['BSC', 'BEP20', 'BNB', 'BNB Smart Chain', 'BNB Smart Chain (BEP20)', 'BNB Chain', 'BSC (BEP20)'],
   TON: ['TON', 'Open Network', 'The Open Network', 'The Open Network (TON)'],
   SOL: ['SOL', 'Solana'], TRX: ['TRX', 'TRC20', 'Tron', 'Tron (TRC20)'],
-  BTC: ['BTC', 'Bitcoin'], 'BTC (SegWit)': ['BTC (SegWit)', 'SegWitBTC'],
-  Lightning: ['Lightning', 'Lightning Network'], BASE: ['Base'],
+  BTC: ['BTC', 'Bitcoin', 'BTC-Bitcoin', 'BTC (SegWit)', 'SegWitBTC'],
+  BASE: ['Base'],
   'Arbitrum One': ['Arbitrum One'], Optimism: ['Optimism', 'OP Mainnet'],
   'Avalanche C-Chain': ['AVAXC', 'AVAX C-Chain', 'Avalanche C-Chain', 'CAVAX'],
   'Polygon PoS': ['Polygon PoS', 'Polygon', 'MATIC'], Aptos: ['APT', 'Aptos'],
@@ -15,11 +15,12 @@ const networkAliases = new Map(Object.entries({
   Kaia: ['Kaia'], Scroll: ['Scroll'], Sui: ['Sui']
 }).flatMap(([label, aliases]) => aliases.map(alias => [alias.toUpperCase().replace(/[ ()_-]/g,''), label])));
 const gateNetworks = new Map(Object.entries({
-  GRAM:'GRAM', ARBEVM:'Arbitrum One', OPETH:'Optimism', BASEEVM:'BASE', DOTSM:'Asset Hub Polkadot',
+  TON:'TON memo', 'TON MEMO':'TON memo', 'THE OPEN NETWORK (TON MEMO)':'TON memo', GRAM:'GRAM', ARBEVM:'Arbitrum One', OPETH:'Optimism', BASEEVM:'BASE', DOTSM:'Asset Hub Polkadot',
   XPL:'Plasma', MON:'Monad', ZKSERA:'zkSync Era', WLD:'World Chain'
 }));
 export function chainName(value, exchange='') {
   const name=value.trim();
+  if (/^(?:BTC[ _-]*)?LIGHTNING(?:[ _-]*NETWORK)?$/i.test(name)) return null;
   if (exchange==='gate' && gateNetworks.has(name.toUpperCase())) return gateNetworks.get(name.toUpperCase());
   if ((exchange==='aster' || exchange==='binance') && name.toUpperCase()==='ARBITRUM') return 'Arbitrum One';
   return networkAliases.get(name.toUpperCase().replace(/[ ()_-]/g,'')) ?? name;

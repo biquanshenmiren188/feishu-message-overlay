@@ -11,31 +11,6 @@ function retiredBinanceChannel(name) {
   return ['BNB','BEP2','BNBBEACONCHAIN','BNBBEACONCHAINBEP2'].includes(name.toUpperCase().replace(/[\s_()-]/g,''));
 }
 
-// Gate identifies TON memo and GRAM as separate usable channels on the same network.
-// Count an explicit opening in either direction, and keep disagreement/unknowns on
-// a single channel conservative (walletStates and the radar merge handle those).
-function foldGateTon(states, supplements) {
-  const gram = states.get('GRAM');
-  if (!gram) return null;
-  const memo = states.get('TON');
-  const routes = [{name:'GRAM', pair:gram}];
-  if (memo) routes.push({name:'TON memo', pair:memo});
-  const summary = gram.map((value, side) => {
-    if (!memo || value === memo[side]) return value;
-    if (value === 'open' || memo[side] === 'open') return 'open';
-    if (value === 'closed') return memo[side];
-    if (memo[side] === 'closed') return value;
-    return 'unknown';
-  });
-  states.delete('GRAM');
-  states.set('TON', summary);
-  const flags = summary.map((value,side) =>
-    (value === gram[side] && !!supplements.get('GRAM')?.[side]) ||
-    (value === memo?.[side] && !!supplements.get('TON')?.[side]));
-  supplements.delete('GRAM');
-  supplements.set('TON', flags);
-  return routes;
-}
 export function walletStates(wallet, key, now) {
   const states=new Map(), checked=Date.parse(wallet?.checkedAt), expires=Date.parse(wallet?.expiresAt);
   if(!wallet || wallet.key!==key || wallet.refreshFailed!==false || !Number.isFinite(checked)
@@ -78,6 +53,7 @@ export function radarMatrix(legs, lookup, now=Date.now(), wallets=[]) {
       // Match the radar's retired Binance Beacon-chain exclusion.
       if(leg.exchange==='binance'&&retiredBinanceChannel(c.chain))continue;
       let name=chainName(c.chain,leg.exchange);
+      if (!name) continue;
       // Chain IDs can describe several token variants. Preserve a qualified route's name.
       if (!/[()]/.test(c.chain) && name===c.chain.trim()) {
         if (c.network==='eip155:56') name='BNB';
@@ -98,7 +74,6 @@ export function radarMatrix(legs, lookup, now=Date.now(), wallets=[]) {
       states.set(name,current.map((value,i)=>used[i]?pair[i]:value));
       if(used.some(Boolean))supplements.set(name,used);
     }
-    const tonChannels=leg.exchange==='gate' ? foldGateTon(states,supplements) : null;
     for (const name of states.keys()) if (!chains.includes(name)) chains.push(name);
     const at=value=>Number.isFinite(value)?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'未提供';
     const source=side=>side?.source==='official'?'官方':side?.source==='cexorer'?'Cexorer补充':'雷达公开源';
@@ -106,7 +81,7 @@ export function radarMatrix(legs, lookup, now=Date.now(), wallets=[]) {
       `查询时间：${at(data.checkedAt)} · UTC+8\n${fresh?'':'状态已过期或查询失败，当前按未知显示\n'}${data.warning || ''}\n`+
       (data.chains?.length?data.chains.map(c=>`${c.chain}：充 ${c.deposit} / 提 ${c.withdraw}\n  充值来源：${source(c.depositEvidence)} · ${at(c.depositEvidence?.at ?? data.checkedAt)}\n  提现来源：${source(c.withdrawEvidence)} · ${at(c.withdrawEvidence?.at ?? data.checkedAt)}`).join('\n'):'未取得分链状态，当前显示未知')+
       `\n来源页面：${data.sourceUrl || '未提供'}`:(wallet?`推送附带充提状态 · ${at(checked)} · UTC+8\n${wallet.text || ''}\n过期或无法验证的状态显示未知`:'本次推送未提供充提证据，当前显示未知')));
-    return {exchange:String(leg.exchange).toUpperCase(),noSpot,states,supplements,supplementAt:checked,tonChannels};
+    return {exchange:String(leg.exchange).toUpperCase(),noSpot,states,supplements,supplementAt:checked};
   });
   if(!chains.length)chains.push('状态');
   return {text:'数据来源：推送附带充提证据（如有雷达查询结果则合并）\n\n'+descriptions.join('\n\n'),chains,rows:rows.map(r=>({...r,cells:chains.map(c=>r.noSpot?['none','none']:(r.states.get(c)||['unknown','unknown']))}))};

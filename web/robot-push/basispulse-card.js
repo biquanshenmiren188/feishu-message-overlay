@@ -50,13 +50,8 @@ function transferTable(matrix, el, exchangeLabel, clock) {
           const badge = el('span', 'bp-transfer-' + (text === '未知' ? 'unknown' : state), text);
           const description = state === 'supported' ? '未知（名单已收录，实时状态未确认）' : text;
           const title = row.exchange + ' ' + chain + ' ' + (side ? '提现' : '充值') + '：' + description;
-          const channels = chain === 'TON' && row.tonChannels ? row.tonChannels.map(route => {
-            const label = labels[route.pair[side]] ?? '未知';
-            return route.name + '：' + (Array.isArray(label) ? label[side] : label);
-          }).join('；') : '';
-          const detail = channels ? title + '（' + channels + '）' : title;
-          badge.setAttribute('aria-label', detail);
-          badge.title = row.supplements?.get(chain)?.[side] ? detail + ' · 源站充提补充 · ' + clock(row.supplementAt) : detail;
+          badge.setAttribute('aria-label', title);
+          badge.title = row.supplements?.get(chain)?.[side] ? title + ' · 源站充提补充 · ' + clock(row.supplementAt) : title;
           pair.append(badge);
         });
         cell.append(pair);
