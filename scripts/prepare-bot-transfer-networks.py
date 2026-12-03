@@ -39,7 +39,7 @@ def prepare(html, bundle, url):
     a = bundle.index('function transferTable(')
     b = bundle.index('return section;\n}', a) + len('return section;\n}')
     bundle = bundle[:a] + renderer + bundle[b:]
-    new_url = re.sub(r'-(?:labels|networks)-[a-f0-9]{16}\.js$', '-networks-' + hashlib.sha256(bundle.encode()).hexdigest()[:16] + '.js', url)
+    new_url = re.sub(r'-(?:labels|networks|list)-[a-f0-9]{16}\.js$', '-networks-' + hashlib.sha256(bundle.encode()).hexdigest()[:16] + '.js', url)
     if new_url == url or url not in html:
         raise ValueError('Unexpected BOT entry URL')
     return html.replace(url,new_url), bundle, new_url

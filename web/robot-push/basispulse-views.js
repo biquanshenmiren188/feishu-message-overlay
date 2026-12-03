@@ -20,14 +20,14 @@ export function createCardViews(board, tools) {
     head.hidden = view !== 'list';
     for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.value === view));
   }
-  for (const [value,label] of [['list','列表'],['cards','卡片']]) {
+  for (const [value,label] of [['cards','卡片'],['list','列表']]) {
     const b = make('button','',label);
     b.type = 'button'; b.value = value;
     b.onclick = () => {select(value); try {localStorage.setItem(key,value);} catch {}};
     buttons.append(b);
   }
-  let initial = 'list';
-  try {if (localStorage.getItem(key) === 'cards') initial = 'cards';} catch {}
+  let initial = 'cards';
+  try {if (localStorage.getItem(key) === 'list') initial = 'list';} catch {}
   select(initial);
   return function decorate(node, previous) {
     const card = node.card;

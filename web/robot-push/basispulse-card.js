@@ -18,7 +18,29 @@ function transferTable(matrix, el, exchangeLabel, clock) {
   const table = el('table', 'bp-transfer-table');
   table.setAttribute('aria-label', '现货充提，每条链左侧为充值，右侧为提现');
   const header = el('tr');
-  for (const name of ['交易所', '接口通道及充提状态']) {
+  const columns = [];
+  const columnSlots = new Map();
+  const venues = new Map();
+  for (const row of matrix.rows) {
+    // Both trading legs can refer to the same spot wallet snapshot.
+    const key = JSON.stringify([row.exchange, row.coin]);
+    if (!venues.has(key) || row.channels.length > venues.get(key).channels.length) venues.set(key, row);
+  }
+  const rows = Array.from(venues.values(), row => {
+    const cells = new Map();
+    const occurrences = new Map();
+    for (const channel of row.channels) {
+      const name = row.exchange === 'GATE' && row.coin === 'EVAA' && channel.name === 'TON' ? 'TON（memo）' : channel.name;
+      const occurrence = occurrences.get(name) || 0;
+      occurrences.set(name, occurrence + 1);
+      if (!columnSlots.has(name)) columnSlots.set(name, []);
+      const slots = columnSlots.get(name);
+      if (occurrence === slots.length) slots.push(columns.push(name) - 1);
+      cells.set(slots[occurrence], channel);
+    }
+    return {row, cells};
+  });
+  for (const name of ['交易所', ...(columns.length ? columns : ['通道'])]) {
     const cell = el('th', '', name);
     cell.scope = 'col';
     header.append(cell);
@@ -30,23 +52,27 @@ function transferTable(matrix, el, exchangeLabel, clock) {
     open: ['可充', '可提'], closed: ['停充', '停提'], unknown: '未知',
     delayed: '延迟', congested: '拥堵', restricted: '受限'
   };
-  for (const row of matrix.rows) {
+  for (const {row, cells} of rows) {
     const tr = el('tr');
     const venue = el('th', '', exchangeLabel(row.exchange));
     venue.scope = 'row';
     tr.append(venue);
-    const cell = el('td');
-    if (row.noSpot || !row.channels.length) {
-      cell.textContent = row.noSpot ? '无现货' : '未知';
-      cell.className = 'bp-transfer-none';
+    if (!cells.size) {
+      const cell = el('td', 'bp-transfer-none', row.noSpot ? '无现货' : '未知');
+      cell.colSpan = Math.max(1, columns.length);
+      tr.append(cell);
     } else {
-      const routes = el('div', 'bp-venue-routes');
-      for (const {name, pair:states} of row.channels) {
-        const group = el('span','bp-route');
-        const routeName = row.exchange === 'GATE' && row.coin === 'EVAA' && name === 'TON' ? 'TON（memo）' : name;
-        group.append(el('span','bp-route-name',routeName));
-        const pair = el('span','bp-transfer-pair');
-        states.forEach((state, side) => {
+      columns.forEach((routeName, index) => {
+        const cell = el('td');
+        tr.append(cell);
+        const channel = cells.get(index);
+        if (!channel) {
+          cell.textContent = '—';
+          cell.title = '该交易所未返回此通道';
+          return;
+        }
+        const pair = el('span', 'bp-transfer-pair');
+        channel.pair.forEach((state, side) => {
           const label = labels[state] ?? '未知';
           const text = Array.isArray(label) ? label[side] : label;
           const badge = el('span','bp-transfer-' + (text === '未知' ? 'unknown' : state),text);
@@ -55,12 +81,9 @@ function transferTable(matrix, el, exchangeLabel, clock) {
           badge.setAttribute('aria-label',badge.title);
           pair.append(badge);
         });
-        group.append(pair);
-        routes.append(group);
-      }
-      cell.append(routes);
+        cell.append(pair);
+      });
     }
-    tr.append(cell);
     body.append(tr);
   }
   table.append(head, body);

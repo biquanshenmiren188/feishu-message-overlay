@@ -19,6 +19,15 @@ def once(text, pattern, replacement):
 def prepare(html, bundle, url):
     html, bundle, channel_url = runpy.run_path(str(BASE / 'prepare-bot-transfer-networks.py'))['prepare'](html, bundle, url)
     view = (SOURCE / 'basispulse-views.js').read_text(encoding='utf-8-sig').replace('export function', 'function', 1)
+    css = (SOURCE / 'basispulse.css').read_text(encoding='utf8').split('/* Opportunity list and per-venue raw channels */')[1]
+    if re.search(r'-list-[a-f0-9]{16}\.js$', url):
+        # Update the existing renderer and its scoped CSS, retaining the live mount points.
+        bundle = once(bundle, r'(?s)(?<=var radarDecorateView;\n)(?:/\*[^*]*\*/\n)?function createCardViews\(.*?card\.prepend\(summary\);\n  };\n}\n',
+                      lambda _: view)
+        html = once(html, r'<style>\s*#basis-pane \{container-type:inline-size\}[^<]*</style>',
+                    lambda _: '<style>' + css + '</style>')
+        new_url = re.sub(r'-networks-[a-f0-9]{16}\.js$', '-list-' + hashlib.sha256(bundle.encode()).hexdigest()[:16] + '.js', channel_url)
+        return html.replace(channel_url, new_url), bundle, new_url
     bundle = 'var radarDecorateView;\n' + view + '\n' + bundle
     # Bind to the existing board and toolbar where the live renderer mounts them.
     mount = re.search(r'([\w$]+)=[\w$]+\("section","bp-board"\)', bundle)
@@ -33,7 +42,6 @@ def prepare(html, bundle, url):
                   lambda m: '(' + m[1] + '.listAge.textContent=' + m[1] + '.age.textContent=' + m[2] + ')')
     bundle = once(bundle, r'\.filter\(([\w$]+)=>\1!==([\w$]+)\)\.map\(',
                   lambda m: '.filter(' + m[1] + '=>' + m[1] + '!==' + m[2] + '&&!' + m[1] + '.classList.contains("bp-row")).map(')
-    css = (SOURCE / 'basispulse.css').read_text(encoding='utf8').split('/* Opportunity list and per-venue raw channels */')[1]
     new_url = re.sub(r'-networks-[a-f0-9]{16}\.js$', '-list-' + hashlib.sha256(bundle.encode()).hexdigest()[:16] + '.js', channel_url)
     assert new_url != channel_url and html.count('</head>') == 1
     return html.replace(channel_url,new_url).replace('</head>', '<style>'+css+'</style></head>'), bundle, new_url
