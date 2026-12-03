@@ -27,6 +27,7 @@
 html body #basis-pane .bp-views button{font:600 13px/22px system-ui,sans-serif;min-height:28px;color:#536476;background:transparent;border:0;border-radius:5px;padding:1px 10px;cursor:pointer}
 html body #basis-pane .bp-views button[aria-pressed=true]{color:#1264aa;background:#fff;box-shadow:0 1px 4px #22334426}
 .bp-card .bp-transfer-labels{min-width:0;max-width:100%;overflow-x:auto}
+.bp-card .bp-transfer-labels table th:first-child{white-space:nowrap;min-width:7ch;overflow-wrap:normal}
 .bp-card .bp-transfer-table thead th:not(:first-child){min-width:4.4em}
 .bp-row,.bp-row-head[hidden]{display:none!important}
 #basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list] .bp-row{

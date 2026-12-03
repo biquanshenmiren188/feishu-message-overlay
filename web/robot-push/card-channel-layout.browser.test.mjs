@@ -27,10 +27,10 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     document.querySelector('.bp-views [value=list]').click();
     const row = {exchange:'GATE',coin:'EVAA',channels:[
       {name:'TON',pair:['open','closed']}, {name:'GRAM',pair:['closed','open']},
-      {name:'GRAM',pair:['unknown','open']}
+      {name:'GRAM',pair:['unknown','open']}, {name:'ETH',pair:['closed','open']}
     ]};
     const {card} = cardNode({data:{id:'test',asset:'EVAA',details:{legs:[]}}}, {rows:[
-      row, row, {exchange:'BITGET',coin:'EVAA',channels:[{name:'GRAM',pair:['open','open']}]}
+      row, row, {exchange:'BITGET',coin:'EVAA',channels:[{name:'GRAM',pair:['open','open']}, {name:'Ethereum (ERC20)',pair:['open','closed']}]}
     ]});
     board.append(card);
     return {
@@ -39,8 +39,8 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     };
   });
   assert.deepEqual(result, {initialView:'cards',view:'list',table:[
-    ['交易所','TON（memo）','GRAM','GRAM'],
-    ['GATE','可充停提','停充可提','未知可提'],
-    ['BITGET','—','可充可提','—']
+    ['交易所','TON（memo）','GRAM','GRAM','ETH'],
+    ['GATE','可充停提','停充可提','未知可提','停充可提'],
+    ['BITGET','未知未知','可充可提','未知未知','可充停提']
   ]});
 });

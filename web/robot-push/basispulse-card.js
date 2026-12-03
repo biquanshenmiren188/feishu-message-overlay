@@ -18,6 +18,16 @@ function transferTable(matrix, el, exchangeLabel, clock) {
   const table = el('table', 'bp-transfer-table');
   table.setAttribute('aria-label', '现货充提，每条链左侧为充值，右侧为提现');
   const header = el('tr');
+  // Match exact network aliases only. Qualified token variants and separate venue records keep their own slots.
+  const aliases = {
+    ETH:'ETH', ERC20:'ETH', ETHEREUM:'ETH', 'ETHEREUM (ERC20)':'ETH',
+    BSC:'BSC', BEP20:'BSC', 'BNB SMART CHAIN':'BSC', 'BNB SMART CHAIN (BEP20)':'BSC',
+    'BSC (BEP20)':'BSC', 'BNB BEACON CHAIN (BEP2)':'BEP2',
+    SOLANA:'SOL', BITCOIN:'BTC', TRC20:'TRX', TRON:'TRX', 'TRON (TRC20)':'TRX',
+    ARBITRUMONE:'Arbitrum One', 'ARBITRUM ONE':'Arbitrum One', 'OP MAINNET':'Optimism',
+    'AVALANCHE C-CHAIN':'Avalanche C-Chain', AVAXC:'Avalanche C-Chain'
+  };
+  const rawNames = [];
   const columns = [];
   const columnSlots = new Map();
   const venues = new Map();
@@ -30,12 +40,20 @@ function transferTable(matrix, el, exchangeLabel, clock) {
     const cells = new Map();
     const occurrences = new Map();
     for (const channel of row.channels) {
-      const name = row.exchange === 'GATE' && row.coin === 'EVAA' && channel.name === 'TON' ? 'TON（memo）' : channel.name;
+      const raw = channel.name;
+      const key = raw.toUpperCase();
+      let name = Object.hasOwn(aliases,key) ? aliases[key] : raw;
+      if (row.exchange === 'GATE' && row.coin === 'EVAA' && raw === 'TON') name = 'TON（memo）';
       const occurrence = occurrences.get(name) || 0;
       occurrences.set(name, occurrence + 1);
       if (!columnSlots.has(name)) columnSlots.set(name, []);
       const slots = columnSlots.get(name);
-      if (occurrence === slots.length) slots.push(columns.push(name) - 1);
+      if (occurrence === slots.length) {
+        slots.push(columns.length);
+        columns.push(name);
+        rawNames.push(new Set());
+      }
+      rawNames[slots[occurrence]].add(row.exchange + ' · ' + raw);
       cells.set(slots[occurrence], channel);
     }
     return {row, cells};
@@ -43,6 +61,8 @@ function transferTable(matrix, el, exchangeLabel, clock) {
   for (const name of ['交易所', ...(columns.length ? columns : ['通道'])]) {
     const cell = el('th', '', name);
     cell.scope = 'col';
+    const sources = rawNames[header.children.length - 1];
+    if (sources) cell.title = Array.from(sources).join('\n');
     header.append(cell);
   }
   const head = el('thead');
@@ -57,27 +77,24 @@ function transferTable(matrix, el, exchangeLabel, clock) {
     const venue = el('th', '', exchangeLabel(row.exchange));
     venue.scope = 'row';
     tr.append(venue);
-    if (!cells.size) {
-      const cell = el('td', 'bp-transfer-none', row.noSpot ? '无现货' : '未知');
+    if (row.noSpot) {
+      const cell = el('td', 'bp-transfer-none', '无现货');
       cell.colSpan = Math.max(1, columns.length);
       tr.append(cell);
     } else {
-      columns.forEach((routeName, index) => {
+      (columns.length ? columns : ['通道']).forEach((routeName, index) => {
         const cell = el('td');
         tr.append(cell);
         const channel = cells.get(index);
-        if (!channel) {
-          cell.textContent = '—';
-          cell.title = '该交易所未返回此通道';
-          return;
-        }
+        if (channel) cell.dataset.rawChannel = channel.name;
         const pair = el('span', 'bp-transfer-pair');
-        channel.pair.forEach((state, side) => {
+        const states = channel?.pair ?? ['unknown','unknown'];
+        states.forEach((state, side) => {
           const label = labels[state] ?? '未知';
           const text = Array.isArray(label) ? label[side] : label;
           const badge = el('span','bp-transfer-' + (text === '未知' ? 'unknown' : state),text);
-          const description = state === 'supported' ? '未知（名单已收录，实时状态未确认）' : text;
-          badge.title = row.exchange + ' ' + routeName + ' ' + (side ? '提现' : '充值') + '：' + description;
+          const description = state === 'supported' ? '未知（名单已收录，实时状态未确认）' : channel ? text : '未知（未取得该通道状态）';
+          badge.title = row.exchange + ' ' + (channel?.name ?? routeName) + ' ' + (side ? '提现' : '充值') + '：' + description;
           badge.setAttribute('aria-label',badge.title);
           pair.append(badge);
         });
