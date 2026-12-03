@@ -28,7 +28,7 @@ function transferTable(matrix, el, exchangeLabel, clock) {
   const body = el('tbody');
   const labels = {
     open: ['可充', '可提'], closed: ['停充', '停提'], unknown: '未知',
-    supported: '支持', delayed: '延迟', congested: '拥堵', restricted: '受限'
+    delayed: '延迟', congested: '拥堵', restricted: '受限'
   };
   for (const row of matrix.rows) {
     const tr = el('tr');
@@ -47,8 +47,8 @@ function transferTable(matrix, el, exchangeLabel, clock) {
         states.forEach((state, side) => {
           const label = labels[state] ?? '未知';
           const text = Array.isArray(label) ? label[side] : label;
-          const badge = el('span', 'bp-transfer-' + state, text);
-          const description = state === 'supported' ? '仅支持，未确认开放' : text;
+          const badge = el('span', 'bp-transfer-' + (text === '未知' ? 'unknown' : state), text);
+          const description = state === 'supported' ? '未知（名单已收录，实时状态未确认）' : text;
           const title = row.exchange + ' ' + chain + ' ' + (side ? '提现' : '充值') + '：' + description;
           const channels = chain === 'TON' && row.tonChannels ? row.tonChannels.map(route => {
             const label = labels[route.pair[side]] ?? '未知';

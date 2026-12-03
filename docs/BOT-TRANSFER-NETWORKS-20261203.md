@@ -9,6 +9,6 @@
 | Bitget | 公开币种名单中 EVAA 仅列 BEP20。USDT 的 ArbitrumOne、AVAXC-Chain 与其他交易所已核实的名称对齐。 |
 | OKX | 官网状态页的 USDT0 与普通通道独立。VANA-USDT-SWAP 能读取同币种的现货目录证据。官方现货 instruments 查询在此次检查时未列出 VANA-USDT。 |
 | Bybit | 通过雷达既有的官网访客采集器核对双向字段。保留受限、拥堵和带 USDT0 或 bridged 限定的通道。 |
-| Aster | 对照现货充值和提现资产名单，仅标明对应方向的支持。名单没有实时开放标志。 |
+| Aster | EVAA 在 BNB 链的充值、提现资产名单中分别列出 `normal` 和 `autoWithdraw`。两侧均缺少实时开关，卡片分别显示灰色「未知」，悬停可查看原因。 |
 
 重放线上一个批次的 11 张活跃卡片，覆盖 EVAA、APE、STONK、VANA，含六家交易所；另检查 EVAA、USDT、BTC、DOGS、NOT 的公开源样本。检查覆盖 390px 和 1360px 两种宽度。除用户提供的 Gate EVAA 截图外，证据来自公开接口、官网公开状态或资产名单。没有验证各交易所登录账户内的逐币种可操作性。
