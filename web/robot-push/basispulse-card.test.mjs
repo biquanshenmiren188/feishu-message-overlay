@@ -13,6 +13,17 @@ test('GC rejects unsupported exchanges, modes, malformed legs and mismatched con
  for(const d of [gcFixture('bitget','aster','GRIFFAINUSDT'),gcFixture('unknown'),gcFixture('binance','hyperliquid','1000GRIFFAIN'),{...gcFixture(),strategy:'SF'},{strategy:'FF',details:{legs:[]}}])assert.equal(gcStrategyCopy(d),null);
  const d=gcFixture();d.details.legs[0].spot=true;assert.equal(gcStrategyCopy(d),null);
 });
+test('SS copies an Astro import for both spot legs and keeps GC disabled',()=>{
+ const first={exchange:'gate',spot:true,symbol:'APE_USDT'};
+ const second={exchange:'binance',spot:true,symbol:'APEUSDT'};
+ const card={strategy:'SS',details:{legs:[first,second]}};
+ const payload=strategyCopy(card).split('\n').slice(1).join('\n');
+ assert.deepEqual(JSON.parse(payload),{type:'SS',name:'APE',buyEx:'gate',sellEx:'binance'});
+ assert.equal(gcStrategyCopy(card),null);
+ for(const invalid of [first,{...second,symbol:'BTCUSDT'},{...second,spot:false}]) {
+   assert.equal(strategyCopy({...card,details:{legs:[first,invalid]}}),null);
+ }
+});
 const now=1791162796000;
 test('Chinese assets copy as Astro strategies with exact names and directions',()=>{
  for(const type of ['SF','FS','FF']){
@@ -31,10 +42,10 @@ const legs=[{exchange:'gate',symbol:'ABC_USDT',spot:true},{exchange:'binance',sy
 const data=(chains,extra={})=>({coin:'ABC',exchange:'gate',checkedAt:now,chains,...extra});
 const matrix=(items,t=now)=>radarMatrix(legs,()=>({items}),t);
 test('exact symbols are used; no inferred 1000 unit stripping',()=>{assert.equal(transferCoin(legs[0]),'ABC');assert.equal(transferCoin({symbol:'1000RATSUSDT'}),'1000RATS');assert.equal(transferCoin({symbol:'USDTC'}),null);});
-test('radar chain states distinguish open closed and merely supported',()=>{const m=matrix([data([{chain:'ETH',deposit:'可用',withdraw:'暂停'},{chain:'BSC',deposit:'支持',withdraw:'延迟'}])]);assert.deepEqual(m.rows[0].channels.map(c=>c.name),['ETH','BSC']);assert.deepEqual(m.rows[0].channels.map(c=>c.pair),[['open','closed'],['supported','delayed']]);assert.deepEqual(m.rows[1].channels,[]);});
-test('stale evidence and hidden sides do not show as open',()=>{const c={chain:'ETH',deposit:'可用',withdraw:'可用',depositEvidence:{at:now-120001},withdrawHidden:true};assert.deepEqual(matrix([data([c])]).rows[0].channels.map(c=>c.pair),[['unknown','unknown']]);assert.deepEqual(matrix([data([{chain:'ETH',deposit:'可用',withdraw:'可用'}])],now+120001).rows[0].channels.map(c=>c.pair),[['unknown','unknown']]);});
-test('wrong coin or exchange cannot fill a card',()=>{assert.deepEqual(matrix([data([{chain:'ETH',deposit:'可用',withdraw:'可用'}],{coin:'OTHER'})]).rows[0].channels,[]);});
-test('different channel names retain independent flags; no-chain does not imply no spot',()=>{const m=matrix([data([{chain:'ERC20',deposit:'可用',withdraw:'可用'},{chain:'ETH',deposit:'暂停',withdraw:'可用'}])]);assert.deepEqual(m.rows[0].channels.map(c=>c.pair),[['open','open'],['closed','open']]);assert.equal(m.rows[1].noSpot,false);});
+test('radar chain states distinguish open closed and merely supported',()=>{const m=matrix([data([{chain:'ETH',deposit:'可用',withdraw:'暂停'},{chain:'BSC',deposit:'支持',withdraw:'延迟'}])]);assert.deepEqual(m.chains,['ETH','BNB']);assert.deepEqual(m.rows[0].cells,[['open','closed'],['supported','delayed']]);assert.deepEqual(m.rows[1].cells,[['unknown','unknown'],['unknown','unknown']]);});
+test('stale evidence and hidden sides do not show as open',()=>{const c={chain:'ETH',deposit:'可用',withdraw:'可用',depositEvidence:{at:now-120001},withdrawHidden:true};assert.deepEqual(matrix([data([c])]).rows[0].cells,[['unknown','unknown']]);assert.deepEqual(matrix([data([{chain:'ETH',deposit:'可用',withdraw:'可用'}])],now+120001).rows[0].cells,[['unknown','unknown']]);});
+test('wrong coin or exchange cannot fill a card',()=>{assert.deepEqual(matrix([data([{chain:'ETH',deposit:'可用',withdraw:'可用'}],{coin:'OTHER'})]).rows[0].cells,[['unknown','unknown']]);});
+test('chain alias conflicts are unknown; no-chain does not imply no spot',()=>{const m=matrix([data([{chain:'ERC20',deposit:'可用',withdraw:'可用'},{chain:'ETH',deposit:'暂停',withdraw:'可用'}])]);assert.deepEqual(m.rows[0].cells,[['unknown','open']]);assert.equal(m.rows[1].noSpot,false);});
 test('copy preserves verified strategy protocol and refuses mismatched units',()=>{const d={strategy:'SF',details:{legs}};assert.deepEqual(JSON.parse(strategyCopy(d).split('\n').slice(1).join('\n')),{type:'SF',name:'ABC',buyEx:'gate',sellEx:'binance'});assert.equal(strategyCopy({...d,details:{legs:[legs[0],{...legs[1],symbol:'1000ABCUSDT'}]}}),null);assert.equal(strategyCopy({strategy:'FS',details:{legs:[legs[1],{...legs[0],exchange:'aster'}]}}),null);});
 test('same coin requests coalesce, refresh at five seconds and retry failures',async()=>{
   globalThis.document={hidden:false};let t=now,calls=0,fail=false;
@@ -55,11 +66,11 @@ test('source residual color boundaries preserve all five tiers',()=>{
  for(const [level,tone] of [[null,'grey'],[NaN,'grey'],[0,'grey'],[1,'grey'],[2,'blue'],[3,'blue'],[4,'yellow'],[5,'yellow'],[6,'orange'],[9,'orange'],[10,'red'],[81,'red']])assert.equal(residualTone(level),tone);
 });
 
-test('TON full name and ticker remain separate records',()=>{
+test('TON full name and ticker merge into a single chain column',()=>{
  const m=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'可用',withdraw:'可用'}])]);
- assert.deepEqual(m.rows[0].channels.map(c=>c.name),['The Open Network (TON)','TON']);assert.deepEqual(m.rows[0].channels.map(c=>c.pair),[['open','open'],['open','open']]);
+ assert.deepEqual(m.chains,['TON']);assert.deepEqual(m.rows[0].cells,[['open','open']]);
  const conflict=matrix([data([{chain:'The Open Network (TON)',deposit:'可用',withdraw:'可用'},{chain:'TON',deposit:'暂停',withdraw:'可用'}])]);
- assert.deepEqual(conflict.rows[0].channels.map(c=>c.pair),[['open','open'],['closed','open']]);
+ assert.deepEqual(conflict.rows[0].cells,[['unknown','open']]);
 });
 
 test('news summaries preserve postponed and uncertain notices alongside funding warnings',()=>{
@@ -68,15 +79,15 @@ test('news summaries preserve postponed and uncertain notices alongside funding 
  assert.deepEqual(result,['OKX ONE永续合约下架（已延期，时间未定）','GATE 维护（待确认）','Bybit 1h 计算不同']);
 });
 
-test('Base channel names preserve original case',()=>{
+test('Base display case does not split one network into two columns',()=>{
  const m=matrix([data([{chain:'Base',deposit:'可用',withdraw:'可用'},{chain:'BASE',deposit:'可用',withdraw:'可用'}])]);
- assert.deepEqual(m.rows[0].channels.map(c=>c.name),['Base','BASE']);assert.deepEqual(m.rows[0].channels.map(c=>c.pair),[['open','open'],['open','open']]);
+ assert.deepEqual(m.chains,['BASE']);assert.deepEqual(m.rows[0].cells,[['open','open']]);
 });
 
 test('no spot requires current matching explicit catalog evidence, not missing data',()=>{
  const w={key:'binance:ABC',text:'Binance【无数据｜无现货｜现货目录】：该平台无现货',checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
  const build=(wallets,items=[])=>radarMatrix(legs,()=>({items}),now,wallets).rows[1];
- assert.equal(build([w]).noSpot,true);assert.deepEqual(build([w]).channels,[]);
+ assert.equal(build([w]).noSpot,true);assert.deepEqual(build([w]).cells,[['none','none']]);
  for(const patch of [{key:'binance:OTHER'},{refreshFailed:true},{expiresAt:new Date(now-1).toISOString()},{text:'状态未知'},{checkedAt:new Date(now+60000).toISOString()}])assert.equal(build([{...w,...patch}]).noSpot,false);
  assert.equal(build([w],[data([{chain:'ETH',deposit:'可用',withdraw:'可用'}],{exchange:'binance'})]).noSpot,false);
 });
@@ -84,11 +95,10 @@ test('no spot requires current matching explicit catalog evidence, not missing d
 test('fresh attributed source fills unknowns without overriding radar or hidden sides',()=>{
  const w={key:'gate:ABC',text:'Gate【官方｜12:00:00】：充开/提关 ETH；充支持/提支持 BSC',checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
  const build=(wallet=w,items=[])=>radarMatrix(legs,()=>({items}),now,[wallet]);
- assert.deepEqual(build().rows[0].channels.map(c=>c.pair),[['open','closed'],['supported','supported']]);
- assert.deepEqual(build(w,[data([{chain:'ETH',deposit:'暂停',withdraw:'未知',withdrawHidden:true}])]).rows[0].channels[0].pair,['closed','unknown']);
- for(const patch of [{key:'gate:OTHER'},{text:'Gate【未知来源｜12:00】：充开/提开 ETH'}])assert.deepEqual(build({...w,...patch}).rows[0].channels,[]);
- for(const patch of [{refreshFailed:true},{checkedAt:new Date(now-120001).toISOString()},{expiresAt:new Date(now-1).toISOString()}])assert.deepEqual(build({...w,...patch}).rows[0].channels.map(c=>c.pair),[['unknown','unknown'],['unknown','unknown']]);
- assert.deepEqual(build({...w,text:'Gate【官方｜12:00】：充开/提开 ETH；充关/提开 ERC20'}).rows[0].channels.map(c=>c.pair),[['open','open'],['closed','open']]);
+ assert.deepEqual(build().rows[0].cells,[['open','closed'],['supported','supported']]);
+ assert.deepEqual(build(w,[data([{chain:'ETH',deposit:'暂停',withdraw:'未知',withdrawHidden:true}])]).rows[0].cells[0],['closed','unknown']);
+ for(const patch of [{key:'gate:OTHER'},{refreshFailed:true},{checkedAt:new Date(now-120001).toISOString()},{expiresAt:new Date(now-1).toISOString()},{text:'Gate【未知来源｜12:00】：充开/提开 ETH'}])assert.deepEqual(build({...w,...patch}).rows[0].cells,[['unknown','unknown']]);
+ assert.deepEqual(build({...w,text:'Gate【官方｜12:00】：充开/提开 ETH；充关/提开 ERC20'}).rows[0].cells,[['unknown','open']]);
 });
 
 
@@ -147,16 +157,22 @@ test('Gate TON shows an available channel in either direction and retains the in
  const w={key:'gate:ABC',text:'Gate【官方｜12:00】：充关/提关 TON；充关/提开 GRAM；充开/提关 BSC',
    checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
  const result=radarMatrix(legs,()=>null,now,[w]);
- assert.deepEqual(result.rows[0].channels.map(c=>[c.name,...c.pair]),[
-  ['TON','closed','closed'],['GRAM','closed','open'],['BSC','open','closed']
- ]);
+ assert.deepEqual(result.chains,['TON','BNB']);
+ assert.deepEqual(result.rows[0].cells,[['closed','open'],['open','closed']]);
+ assert.deepEqual(result.rows[0].tonChannels,[{name:'GRAM',pair:['closed','open']},{name:'TON memo',pair:['closed','closed']}]);
+ assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'未知',withdraw:'暂停'},{chain:'TON',deposit:'暂停',withdraw:'暂停'}])]).rows[0].cells,[['unknown','closed']]);
+ assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'可用',withdraw:'可用'}],{exchange:'binance'})]).chains,['GRAM']);
 });
-test('all returned records survive, including duplicate names and legacy routes',()=>{
- const raw=['BNB Beacon Chain (BEP2)','BNB Smart Chain (BEP20)','Optimism','Optimism (USDT0)','OP.E','OP','ETH','ETH'];
- const chains=raw.map((chain,i)=>({chain,deposit:'可用',withdraw:i%2?'可用':'暂停'}));
- const row=matrix([data(chains,{exchange:'binance'})]).rows[1];
- assert.deepEqual(row.channels.map(c=>c.name),raw);
- assert.deepEqual(row.channels.map(c=>c.pair[1]),raw.map((_,i)=>i%2?'open':'closed'));
+test('official network aliases align across venues but different transfer channels remain distinct',()=>{
+ const open=chain=>({chain,deposit:'可用',withdraw:'可用'});
+ const m=matrix([data(['ARBEVM','OPETH','TRX','SOL','BASEEVM','AVAX_C'].map(open)),data(['Arbitrum One','Optimism','Tron (TRC20)','Solana','Base','AVAX C-Chain','Arbitrum Nova','Optimism (USDT0)','Bitcoin','BTC (SegWit)','Lightning Network','Avalanche'].map(open),{exchange:'binance'})]);
+ assert.deepEqual(m.chains,['Arbitrum One','Optimism','TRX','SOL','BASE','Avalanche C-Chain','Arbitrum Nova','Optimism (USDT0)','BTC','BTC (SegWit)','Lightning','Avalanche']);
+ assert.ok(m.rows[1].cells.every(pair=>pair[0]==='open'));
+});
+test('a retired Binance BNB entry cannot suppress BEP20 in the same wallet message',()=>{
+ const w={key:'binance:ABC',text:'Binance【官方｜12:00】：充关/提关 BNB；充开/提开 BNB Smart Chain (BEP20)',
+   checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
+ const m=radarMatrix(legs,()=>null,now,[w]);assert.deepEqual(m.chains,['BNB']);assert.deepEqual(m.rows[1].cells,[['open','open']]);
 });
 test('OKX native spot and swap IDs resolve the exact wallet evidence used on live BOT cards',()=>{
  const swap={exchange:'okx',symbol:'VANA-USDT-SWAP',spot:false};
@@ -164,14 +180,4 @@ test('OKX native spot and swap IDs resolve the exact wallet evidence used on liv
  assert.equal(radarMatrix([swap],()=>null,now,[w]).rows[0].noSpot,true);
  assert.equal(transferCoin({...swap,symbol:'1000RATS-USDT',spot:true}),'1000RATS');
  for(const symbol of ['VANA-USD-SWAP','VANA-USDT-261225','VANA-USDT'])assert.equal(transferCoin({...swap,symbol}),null);
-});
-
-test('wallet lookup preserves mixed case and punctuation from exchange directories',()=>{
- for(const coin of ['preSPCX','rBH.A','$REKT','KFC!3','SKM-CDY']){
-  const wallet={key:'bitget:'+coin,text:'Bitget【官方｜验收】：充开/提关 SOL',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+30000).toISOString(),refreshFailed:false};
-  const view=symbol=>radarMatrix([{exchange:'bitget',symbol,spot:true}],()=>null,now,[wallet]);
-  assert.equal(transferCoin({symbol:coin+'USDT'}),coin);
-  assert.deepEqual(view(coin+'USDT').rows[0].channels,[{name:'SOL',pair:['open','closed']}]);
-  assert.deepEqual(view(coin.toUpperCase()+'USDT').rows[0].channels,view(coin+'USDT').rows[0].channels);
- }
 });

@@ -50,8 +50,8 @@ test('broken delta recovers once with full snapshot, never applies a mismatched 
 });
 test('push-only wallet evidence stays time bounded and never claims an automatic query',()=>{
   const now=Date.now(),legs=[{exchange:'gate',symbol:'ABCUSDT'}],wallet={key:'gate:ABC',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),refreshFailed:false,text:'【官方｜Gate】：充开/提关 ETH'};
-  const fresh=radarMatrix(legs,()=>null,now,[wallet]);assert.deepEqual(fresh.rows[0].channels.map(c=>c.pair),[['open','closed']]);assert.doesNotMatch(fresh.text,/正在查询|自动重试/);
-  const expired=radarMatrix(legs,()=>null,now+120001,[wallet]);assert.deepEqual(expired.rows[0].channels.map(c=>c.pair),[['unknown','unknown']]);
+  const fresh=radarMatrix(legs,()=>null,now,[wallet]);assert.deepEqual(fresh.rows[0].cells,[['open','closed']]);assert.doesNotMatch(fresh.text,/正在查询|自动重试/);
+  const expired=radarMatrix(legs,()=>null,now+120001,[wallet]);assert.deepEqual(expired.rows[0].cells,[['unknown','unknown']]);
 });
 
 test('unchanged snapshots send only a heartbeat; a new tab receives the full cached snapshot',async()=>{

@@ -18,6 +18,12 @@ def once(text, pattern, replacement):
 
 def prepare(html, bundle, url):
     html, bundle, channel_url = runpy.run_path(str(BASE / 'prepare-bot-transfer-networks.py'))['prepare'](html, bundle, url)
+    # Use the source strategy builder for ordinary copy. Keep the installed GC and clipboard handlers.
+    model = (SOURCE / 'basispulse-card-model.js').read_text(encoding='utf8')
+    strategy = model[model.index('export function strategyCopy'):model.index('// Confirmed against')].strip()
+    pattern = r'(?s)function ([\w$]+)\([\w$]+\)\{let [\w$]+=[\w$]+\.details\?\.legs\|\|\[\],\[[\w$]+,[\w$]+\]=[\w$]+,.*?ASTRO-QUICK-COPY:.*?null,2\)\}'
+    if strategy[strategy.index('(data)'):] not in bundle:
+        bundle = once(bundle, pattern, lambda m: strategy.replace('export function strategyCopy', 'function ' + m[1], 1))
     view = (SOURCE / 'basispulse-views.js').read_text(encoding='utf-8-sig').replace('export function', 'function', 1)
     css = (SOURCE / 'basispulse.css').read_text(encoding='utf8').split('/* Opportunity list and per-venue raw channels */')[1]
     if re.search(r'-list-[a-f0-9]{16}\.js$', url):

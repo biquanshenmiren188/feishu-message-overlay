@@ -25,13 +25,10 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     createCardViews(board, document.querySelector('header'));
     const initialView = board.dataset.view;
     document.querySelector('.bp-views [value=list]').click();
-    const row = {exchange:'GATE',coin:'EVAA',channels:[
-      {name:'TON',pair:['open','closed']}, {name:'GRAM',pair:['closed','open']},
-      {name:'GRAM',pair:['unknown','open']}, {name:'ETH',pair:['closed','open']}
-    ]};
-    const {card} = cardNode({data:{id:'test',asset:'EVAA',details:{legs:[]}}}, {rows:[
-      row, row, {exchange:'BITGET',coin:'EVAA',channels:[{name:'GRAM',pair:['open','open']}, {name:'Ethereum (ERC20)',pair:['open','closed']}]}
-    ]});
+    const {radarMatrix}=await import('./basispulse-transfers.js');
+    const now=Date.now(), legs=[{exchange:'gate',symbol:'APE_USDT',spot:true},{exchange:'binance',symbol:'APEUSDT',spot:true}];
+    const wallets=legs.map((leg,i)=>({key:leg.exchange+':APE',text:i?'【官方｜Binance】：充关/提开 Ethereum (ERC20)':'【官方｜Gate】：充开/提关 APE,ETH',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString(),refreshFailed:false}));
+    const {card}=cardNode({data:{id:'test',asset:'APE',details:{legs}}},radarMatrix(legs,()=>null,now,wallets));
     board.append(card);
     return {
       initialView, view:board.dataset.view,
@@ -39,8 +36,8 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     };
   });
   assert.deepEqual(result, {initialView:'cards',view:'list',table:[
-    ['交易所','TON（memo）','GRAM','GRAM','ETH'],
-    ['GATE','可充停提','停充可提','未知可提','停充可提'],
-    ['BITGET','未知未知','可充可提','未知未知','可充停提']
+    ['交易所','APE','ETH'],
+    ['GATE','可充停提','可充停提'],
+    ['BINANCE','未知未知','停充可提']
   ]});
 });
