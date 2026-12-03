@@ -1,11 +1,28 @@
 // Parse only explicit source statements; an absent chain is never inferred open.
-export function chainName(value) {
+// Only exact, verified names are aliases. Keep qualifiers such as USDT0 intact.
+const networkAliases = new Map(Object.entries({
+  ETH: ['ETH', 'ERC20', 'Ethereum', 'Ethereum (ERC20)'],
+  BNB: ['BSC', 'BEP20', 'BNB', 'BNB Smart Chain', 'BNB Smart Chain (BEP20)', 'BNB Chain', 'BSC (BEP20)'],
+  TON: ['TON', 'Open Network', 'The Open Network', 'The Open Network (TON)'],
+  SOL: ['SOL', 'Solana'], TRX: ['TRX', 'TRC20', 'Tron', 'Tron (TRC20)'],
+  BTC: ['BTC', 'Bitcoin'], 'BTC (SegWit)': ['BTC (SegWit)', 'SegWitBTC'],
+  Lightning: ['Lightning', 'Lightning Network'], BASE: ['Base'],
+  'Arbitrum One': ['Arbitrum One'], Optimism: ['Optimism', 'OP Mainnet'],
+  'Avalanche C-Chain': ['AVAXC', 'AVAX C-Chain', 'Avalanche C-Chain', 'CAVAX'],
+  'Polygon PoS': ['Polygon PoS', 'Polygon', 'MATIC'], Aptos: ['APT', 'Aptos'],
+  NEAR: ['NEAR', 'NEAR Protocol'], Tezos: ['XTZ', 'Tezos'],
+  'Asset Hub Polkadot': ['Asset Hub Polkadot', 'Statemint'], Plasma: ['Plasma'],
+  Kaia: ['Kaia'], Scroll: ['Scroll'], Sui: ['Sui']
+}).flatMap(([label, aliases]) => aliases.map(alias => [alias.toUpperCase().replace(/[ ()_-]/g,''), label])));
+const gateNetworks = new Map(Object.entries({
+  GRAM:'GRAM', ARBEVM:'Arbitrum One', OPETH:'Optimism', BASEEVM:'BASE', DOTSM:'Asset Hub Polkadot',
+  XPL:'Plasma', MON:'Monad', ZKSERA:'zkSync Era', WLD:'World Chain'
+}));
+export function chainName(value, exchange='') {
   const name=value.trim();
-  if (/^(ERC[- ]?20|ETH|ETHEREUM(?:\s*\(ERC20\))?)$/i.test(name)) return 'ETH';
-  if (/^(BSC|BEP[- ]?20|BNB(?: SMART CHAIN)?(?:\s*\(BEP20\))?)$/i.test(name)) return 'BNB';
-  if (/^(TON|(?:THE )?OPEN NETWORK(?:\s*\(TON\))?)$/i.test(name)) return 'TON';
-  if (/^BASE$/i.test(name)) return 'BASE';
-  return name;
+  if (exchange==='gate' && gateNetworks.has(name.toUpperCase())) return gateNetworks.get(name.toUpperCase());
+  if ((exchange==='aster' || exchange==='binance') && name.toUpperCase()==='ARBITRUM') return 'Arbitrum One';
+  return networkAliases.get(name.toUpperCase().replace(/[ ()_-]/g,'')) ?? name;
 }
 export function periodWarning(legs) {
   if(legs?.length!==2 || legs.some(l=>l.spot!==false || !Number.isFinite(l.hours) || l.hours<=0))return null;

@@ -142,3 +142,31 @@ test('FS GC copies BERA HL/Bitget and never converts the borrowing spot leg',()=
   d.details.legs[1].symbol='BERAUSDT';d.details.legs[1].spot=false;assert.equal(gcStrategyCopy(d),null);
  }
 });
+test('Gate TON shows an available channel in either direction and retains the individual states',()=>{
+ const w={key:'gate:ABC',text:'Gate【官方｜12:00】：充关/提关 TON；充关/提开 GRAM；充开/提关 BSC',
+   checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
+ const result=radarMatrix(legs,()=>null,now,[w]);
+ assert.deepEqual(result.chains,['TON','BNB']);
+ assert.deepEqual(result.rows[0].cells,[['closed','open'],['open','closed']]);
+ assert.deepEqual(result.rows[0].tonChannels,[{name:'GRAM',pair:['closed','open']},{name:'TON memo',pair:['closed','closed']}]);
+ assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'未知',withdraw:'暂停'},{chain:'TON',deposit:'暂停',withdraw:'暂停'}])]).rows[0].cells,[['unknown','closed']]);
+ assert.deepEqual(matrix([data([{chain:'GRAM',deposit:'可用',withdraw:'可用'}],{exchange:'binance'})]).chains,['GRAM']);
+});
+test('official network aliases align across venues but different transfer channels remain distinct',()=>{
+ const open=chain=>({chain,deposit:'可用',withdraw:'可用'});
+ const m=matrix([data(['ARBEVM','OPETH','TRX','SOL','BASEEVM','AVAX_C'].map(open)),data(['Arbitrum One','Optimism','Tron (TRC20)','Solana','Base','AVAX C-Chain','Arbitrum Nova','Optimism (USDT0)','Bitcoin','BTC (SegWit)','Lightning Network','Avalanche'].map(open),{exchange:'binance'})]);
+ assert.deepEqual(m.chains,['Arbitrum One','Optimism','TRX','SOL','BASE','Avalanche C-Chain','Arbitrum Nova','Optimism (USDT0)','BTC','BTC (SegWit)','Lightning','Avalanche']);
+ assert.ok(m.rows[1].cells.every(pair=>pair[0]==='open'));
+});
+test('a retired Binance BNB entry cannot suppress BEP20 in the same wallet message',()=>{
+ const w={key:'binance:ABC',text:'Binance【官方｜12:00】：充关/提关 BNB；充开/提开 BNB Smart Chain (BEP20)',
+   checkedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+10000).toISOString(),refreshFailed:false};
+ const m=radarMatrix(legs,()=>null,now,[w]);assert.deepEqual(m.chains,['BNB']);assert.deepEqual(m.rows[1].cells,[['open','open']]);
+});
+test('OKX native spot and swap IDs resolve the exact wallet evidence used on live BOT cards',()=>{
+ const swap={exchange:'okx',symbol:'VANA-USDT-SWAP',spot:false};
+ const w={key:'okx:VANA',text:'OKX【官方｜无现货｜现货目录】：该平台无现货，暂无充提数据',checkedAt:new Date(now-600000).toISOString(),expiresAt:new Date(now+600000).toISOString(),refreshFailed:false};
+ assert.equal(radarMatrix([swap],()=>null,now,[w]).rows[0].noSpot,true);
+ assert.equal(transferCoin({...swap,symbol:'1000RATS-USDT',spot:true}),'1000RATS');
+ for(const symbol of ['VANA-USD-SWAP','VANA-USDT-261225','VANA-USDT'])assert.equal(transferCoin({...swap,symbol}),null);
+});
