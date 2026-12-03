@@ -23,9 +23,9 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
  source.replaceAll("'./push-subscription.js'","'/subscription.js'").replaceAll("'./mobile-scroll.js'","'/scroll.js'")
  .replace(/'\.\/card-policy\.js[^']*'/,"'/policy.js'").replace(/'\.\/basispulse-model\.js[^']*'/,"'/model.js'")
  .replace(/'\.\/basispulse-card\.js[^']*'/,"'/card.js'").replace(/'\.\/basispulse-transfers\.js[^']*'/,"'/transfers.js'")+`\nwindow.tick=render;window.ready=true;`;
- const files={'/harness.js':harness,'/model.js':model,'/card.js':stub,'/policy.js':policy,
+ const files={'/harness.js':harness,'/basispulse-views.js':await readFile(new URL('./basispulse-views.js',import.meta.url),'utf8'),'/real-scroll.js':await readFile(new URL('./mobile-scroll.js',import.meta.url),'utf8'),'/model.js':model,'/card.js':stub,'/policy.js':policy,
  '/subscription.js':`export function subscribePush(name,handler){window.ingest=e=>handler.data(e);}`,
- '/scroll.js':`export const mobileScrollGate={defer:()=>window.defer};export const preserveCardViewport=(board,fn)=>fn();`,
+ '/scroll.js':`export {retireCardNode,clearCardPlaceholders} from './real-scroll.js';export const mobileScrollGate={defer:()=>window.defer};export const preserveCardViewport=(board,fn)=>fn();`,
  '/transfers.js':`export const radarMatrix=()=>[];`};
  await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!=='https://retention.test')return route.abort();
   if(files[u.pathname])return route.fulfill({contentType:'text/javascript',body:files[u.pathname]});

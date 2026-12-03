@@ -15,7 +15,7 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
     const browser=await engine.launch({headless:true});t.after(()=>browser.close());
     const context=await browser.newContext({viewport:{width,height:852}}),page=await context.newPage();
     const errors=[],requests=[];page.on('pageerror',error=>errors.push(error.message));
-    let source={messages:[makeMessage('unitree'),makeMessage('btc','BTC'),makeMessage('muted','PREDICT')],pinned:makeMessage('strong','UNITREE','pinned'),updatedAt:new Date().toISOString(),sourceConnected:true};
+    let source={messages:[makeMessage('unitree'),makeMessage('btc','BTC'),makeMessage('muted','PREDICT')],pinned:{...makeMessage('strong','UNITREE','pinned'),title:'强信号聚集 | UNITREE | FF'},updatedAt:new Date().toISOString(),sourceConnected:true};
     let hidden=true,fail=false,enabled=true,gate=null,apiCount=0;
     const result=token=>({revision:1,desktopEnabled:enabled,decisions:Object.fromEntries([...source.messages,...(source.pinned?[source.pinned]:[])].map(message=>[message.id,{fingerprint:digest(message),action:token==='Bearer second'?'allow':message.title.includes('PREDICT')?'mute':hidden&&message.title.includes('UNITREE')?'hide':'allow'}]))});
     await context.addInitScript(()=>{
@@ -30,6 +30,7 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
         apiCount++;const response=result(req.headers().authorization),failure=fail,wait=gate;if(wait)await wait;
         try{return await route.fulfill({status:failure?403:200,json:failure?{error:'Synthetic denied'}:response});}catch{return;}
       }
+      if(url.pathname.endsWith('/api/pinned-history'))return route.fulfill({json:{messages:[]}});
       if(name==='push-subscription.js')return route.fulfill({contentType:'text/javascript',body:`export function subscribePush(name,handlers){window.deliverFeed=handlers.data;queueMicrotask(()=>handlers.data(${JSON.stringify(source)}));return ()=>{};}`});
       if(name==='notice.wav')return route.fulfill({contentType:'audio/wav',body:'synthetic'});
       if(url.pathname==='/radar/robot-push/'){

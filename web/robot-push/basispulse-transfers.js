@@ -1,10 +1,10 @@
 export function transferCoin(leg) {
-  const symbol=String(leg?.symbol || '').toUpperCase();
-  if (leg?.exchange==='okx' && symbol.includes('-')) {
-    const match=/^([\p{L}\p{N}_]{1,40})-USDT(-SWAP)?$/u.exec(symbol);
+  const symbol=String(leg?.symbol || '');
+  if (String(leg?.exchange).toLowerCase()==='okx' && symbol.includes('-')) {
+    const match=/^([\p{L}\p{N}_$.!-]{1,40})-USDT(-SWAP)?$/iu.exec(symbol);
     return match && (leg.spot ? !match[2] : !!match[2]) ? match[1] : null;
   }
-  return /^([\p{L}\p{N}_]{1,40})(?:\/|_)?USDT$/u.exec(symbol)?.[1]?.replace(/_$/,'') || null;
+  return /^([\p{L}\p{N}_$.!-]{1,40})(?:\/|_)?USDT$/iu.exec(symbol)?.[1]?.replace(/_$/,'') || null;
 }
 const walletCodes = {开:'open', 关:'closed', 不支持:'closed', 支持:'supported', 延迟:'delayed', 拥堵:'congested', 受限:'restricted'};
 const radarCodes = {可用:'open', 暂停:'closed', 不支持:'closed', 支持:'supported', 延迟:'delayed', 拥堵:'congested', 受限:'restricted'};
@@ -26,8 +26,12 @@ function walletChannels(wallet, fresh) {
 export function radarMatrix(legs, lookup, now=Date.now(), wallets=[]) {
   const rows = legs.map(leg => {
     const coin = transferCoin(leg);
-    const data = coin && lookup(coin)?.items?.find(x => x.exchange === leg.exchange && x.coin === coin);
-    const wallet = wallets.find(w => w.key === leg.exchange + ':' + coin);
+    const venue = String(leg.exchange).toLowerCase();
+    const items = coin ? lookup(coin)?.items : null;
+    const data = items?.find(x => x.exchange.toLowerCase() === venue && x.coin === coin);
+    const expectedKey = venue + ':' + coin;
+    const candidates = coin ? wallets.filter(w=>typeof w.key === 'string' && w.key.toLowerCase() === expectedKey.toLowerCase()) : [];
+    const wallet = candidates.find(w=>w.key === expectedKey) || (candidates.length === 1 ? candidates[0] : null);
     const checked = Date.parse(wallet?.checkedAt), expires = Date.parse(wallet?.expiresAt);
     const valid = wallet?.refreshFailed === false && checked <= now + 30000 && expires > now;
     const snapshot = walletChannels(wallet, valid && now - checked <= 120000);

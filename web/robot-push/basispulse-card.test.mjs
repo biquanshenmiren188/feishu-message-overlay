@@ -165,3 +165,13 @@ test('OKX native spot and swap IDs resolve the exact wallet evidence used on liv
  assert.equal(transferCoin({...swap,symbol:'1000RATS-USDT',spot:true}),'1000RATS');
  for(const symbol of ['VANA-USD-SWAP','VANA-USDT-261225','VANA-USDT'])assert.equal(transferCoin({...swap,symbol}),null);
 });
+
+test('wallet lookup preserves mixed case and punctuation from exchange directories',()=>{
+ for(const coin of ['preSPCX','rBH.A','$REKT','KFC!3','SKM-CDY']){
+  const wallet={key:'bitget:'+coin,text:'Bitget【官方｜验收】：充开/提关 SOL',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+30000).toISOString(),refreshFailed:false};
+  const view=symbol=>radarMatrix([{exchange:'bitget',symbol,spot:true}],()=>null,now,[wallet]);
+  assert.equal(transferCoin({symbol:coin+'USDT'}),coin);
+  assert.deepEqual(view(coin+'USDT').rows[0].channels,[{name:'SOL',pair:['open','closed']}]);
+  assert.deepEqual(view(coin.toUpperCase()+'USDT').rows[0].channels,view(coin+'USDT').rows[0].channels);
+ }
+});
