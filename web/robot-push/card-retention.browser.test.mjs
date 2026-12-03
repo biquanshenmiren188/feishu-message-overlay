@@ -43,6 +43,8 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
  await ingest(9000,failed);assert.equal(await visible(),1);assert.equal(await page.locator('.bp-card').getAttribute('data-state'),'expired');assert.equal(await page.locator('.bp-count').innerText(),'0 ACTIVE');
  await tick(30999,true);assert.equal(await visible(),1);
  await tick(31000,true);assert.equal(await visible(),0,'scrolling cannot extend shared thirty-second retention');
+ // The toolbar is reconciled when scrolling settles, after the card is retired.
+ await tick(31001);
  assert.deepEqual(await page.evaluate(()=>window.summaryRows),[]);
  await load();await ingest(29000,failed);assert.equal(await visible(),1,'refresh loads the retained card');
  await tick(31000);assert.equal(await visible(),0,'refresh does not restart the timer');
