@@ -55,7 +55,7 @@ test('list retains the card fields, actionable copy formats and transfer control
     const board=document.querySelector('main');
     createCardViews(board, document.querySelector('header'));
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
-    const legs=['binance','bybit'].map((exchange,i)=>({exchange,symbol:'APEUSDT',spot:false,volume:1100000,oi:200000,hours:i?8:1,rate:0.01}));
+    const legs=['binance','bybit'].map((exchange,i)=>({exchange,symbol:'APEUSDT',spot:false,volume:i?1130000:139710000,oi:i?1210000:108950000,hours:i?8:1,rate:0.01}));
     const data={id:'test',asset:'APE',strategy:'FF',trigger:'v2_price_window',v2Residual:{level:6,bps:30},details:{legs,indexBps:40}};
     const rows=legs.map(leg=>({exchange:leg.exchange,cells:[['open','closed']]}));
     board.append(cardNode({data},{chains:['ETH'],rows}).card);
@@ -78,6 +78,16 @@ test('list retains the card fields, actionable copy formats and transfer control
       pane.clientWidth,...['main','.bp-card'].map(selector=>pane.querySelector(selector).getBoundingClientRect().width)
     ]);
     assert.ok(widths.every(w=>Math.abs(w-widths[0])<=1),JSON.stringify(widths));
+    if(width===1440){
+      const legs=await page.locator('.bp-leg').evaluateAll(rows=>rows.map(row=>
+        ['h3','.bp-rate','.bp-leg-stats .bp-metric:first-child','.bp-leg-stats .bp-metric:nth-child(2)'].map(selector=>{
+          const rect=row.querySelector(selector).getBoundingClientRect();
+          return {x:rect.x,centerY:rect.y+rect.height/2};
+        })
+      ));
+      for(const fields of legs)assert.ok(fields.every(field=>Math.abs(field.centerY-fields[0].centerY)<2));
+      assert.deepEqual(legs[0].map(field=>field.x),legs[1].map(field=>field.x));
+    }
     assert.deepEqual(await copy('copy'),normal);
     assert.deepEqual(await copy('copy-gc'),gc);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
