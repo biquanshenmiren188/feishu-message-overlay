@@ -7,17 +7,22 @@ let chromium;
 try { ({chromium} = createRequire(import.meta.url)('playwright')); }
 catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 
-test('card defaults and horizontal channel headers retain each venue record', {skip: !chromium}, async t => {
+async function openBoard(t) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.route('https://bot.test/**', async route => {
     const path = new URL(route.request().url()).pathname.slice(1);
-    if (!path) return route.fulfill({contentType:'text/html', body:'<header><h1>卡片推送</h1></header><main></main>'});
+    if (!path) return route.fulfill({contentType:'text/html', body:'<link rel=stylesheet href=/basispulse.css><section id=basis-pane><header><h1>卡片推送</h1></header><main class=bp-board></main></section>'});
     const source = await readFile(new URL('./' + path, import.meta.url), 'utf8');
-    return route.fulfill({contentType:'text/javascript', body:source});
+    return route.fulfill({contentType:path.endsWith('.css')?'text/css':'text/javascript', body:source});
   });
   await page.goto('https://bot.test/');
+  return page;
+}
+
+test('card defaults and horizontal channel headers retain each venue record', {skip: !chromium}, async t => {
+  const page = await openBoard(t);
   const result = await page.evaluate(async () => {
     const {cardNode} = await import('./basispulse-card.js');
     const {createCardViews} = await import('./basispulse-views.js');
@@ -40,4 +45,36 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     ['GATE','可充停提','可充停提'],
     ['BINANCE','未知未知','停充可提']
   ]});
+});
+
+test('list retains the card fields, actionable copy formats and transfer controls across widths', {skip: !chromium}, async t => {
+  const page = await openBoard(t);
+  await page.evaluate(async () => {
+    const {cardNode}=await import('./basispulse-card.js');
+    const {createCardViews}=await import('./basispulse-views.js');
+    const board=document.querySelector('main');
+    createCardViews(board, document.querySelector('header'));
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
+    const legs=['binance','bybit'].map((exchange,i)=>({exchange,symbol:'APEUSDT',spot:false,volume:1100000,oi:200000,hours:i?8:1,rate:0.01}));
+    const data={id:'test',asset:'APE',strategy:'FF',trigger:'v2_price_window',v2Residual:{level:6,bps:30},details:{legs,indexBps:40}};
+    const rows=legs.map(leg=>({exchange:leg.exchange,cells:[['open','closed']]}));
+    board.append(cardNode({data},{chains:['ETH'],rows}).card);
+  });
+  const copy=async action=>{
+    await page.locator('[data-action="'+action+'"]').click();
+    return JSON.parse(await page.evaluate(()=>window.copied));
+  };
+  const normal=await copy('copy'), gc=await copy('copy-gc');
+  assert.equal(normal.buyEx,'binance');
+  assert.equal(gc.buyEx,'gc-binance');
+  for(const width of [1440,768,390]){
+    await page.setViewportSize({width,height:900});
+    await page.getByRole('button',{name:'列表',exact:true}).click();
+    for(const item of await page.locator('.bp-name,.bp-level,.bp-window,.bp-leg h3,.bp-leg-stats strong,.bp-period,.bp-rate strong,.bp-metrics strong,.bp-transfer-table,.bp-period-warning').all())assert.ok(await item.isVisible(),await item.textContent());
+    assert.equal(await page.locator('.bp-metrics strong').count(),4);
+    assert.equal(await page.locator('.bp-age').isVisible(),false);
+    assert.deepEqual(await copy('copy'),normal);
+    assert.deepEqual(await copy('copy-gc'),gc);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
 });

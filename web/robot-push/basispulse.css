@@ -26,57 +26,51 @@
 .bp-views{display:inline-flex;align-items:center;border:1px solid #d7e1eb;border-radius:7px;background:#f2f5f9;padding:2px;gap:2px}
 html body #basis-pane .bp-views button{font:600 13px/22px system-ui,sans-serif;min-height:28px;color:#536476;background:transparent;border:0;border-radius:5px;padding:1px 10px;cursor:pointer}
 html body #basis-pane .bp-views button[aria-pressed=true]{color:#1264aa;background:#fff;box-shadow:0 1px 4px #22334426}
-.bp-row,.bp-row-head[hidden]{display:none!important}
-#basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list] .bp-row{
-  --list-cols:minmax(90px,1.12fr) repeat(2,minmax(85px,1.22fr)) repeat(3,minmax(67px,.82fr)) 45px minmax(80px,1fr) 90px;
-  display:grid!important;grid-template-columns:var(--list-cols);gap:8px;align-items:center;
-  padding:0 10px;box-sizing:border-box;font:13px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums
+#basis-pane{--list-columns:minmax(100px,.85fr) minmax(174px,1.45fr) minmax(150px,1.2fr) minmax(160px,2.2fr) minmax(90px,.75fr)}
+#basis-pane .bp-row-head,html body #basis-pane .bp-board[data-view=list]>.bp-card{
+ display:grid!important;grid-template-columns:var(--list-columns)!important;column-gap:12px!important;align-items:center!important;
+ padding:8px 10px!important;box-sizing:border-box
 }
-#basis-pane .bp-row-head{min-height:34px;background:#f0f4f8;color:#506073;border-block:1px solid #dce3ec}
+#basis-pane .bp-row-head{background:#f0f4f8;color:#506073;font-size:13px;border-block:1px solid #dce3ec}
 #basis-pane .bp-row-head[hidden]{display:none!important}
-#basis-pane .bp-row-head :nth-child(n+4):nth-child(-n+7),.bp-row-value,.bp-row-rank{text-align:right}
-html body #basis-pane .bp-board[data-view=list]{grid-template-columns:minmax(0,1fr)!important;gap:0!important;align-content:start!important;align-items:start!important}
+html body #basis-pane .bp-board[data-view=list]{grid-template-columns:minmax(0,1fr)!important;gap:0!important;align-content:start!important}
 html body #basis-pane .bp-board[data-view=list]>.bp-card{
- display:block!important;position:relative;padding:0!important;margin:0!important;min-height:0!important;height:auto!important;min-width:0;
- border:0!important;border-bottom:1px solid #e0e6ee!important;border-radius:0!important
+ grid-template-areas:"name legs metrics transfer actions"!important;grid-template-rows:auto!important;grid-auto-rows:auto!important;
+ row-gap:0!important;height:auto!important;min-height:0!important;margin:0!important;border:0!important;border-bottom:1px solid #dae2ea!important;border-radius:0!important
 }
-#basis-pane .bp-board[data-view=list] .bp-row{min-height:45px;cursor:pointer}
-.bp-row:hover,.bp-card[data-expanded=true] .bp-row{background:#f1f7fe}
-.bp-row span,.bp-row button{min-width:0}
-html body #basis-pane .bp-row .bp-row-expand{
- display:flex;align-items:center;gap:5px;min-height:42px;border:0;background:transparent;color:#172b3a;
- font:inherit;padding:0;cursor:pointer;text-align:left;overflow:hidden
+html body #basis-pane .bp-board[data-view=list] .bp-card-head{grid-area:name;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;border:0!important;padding:0!important;gap:4px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-name{width:100%}
+html body #basis-pane .bp-board[data-view=list] .bp-age{display:none!important}
+html body #basis-pane .bp-board[data-view=list] .bp-level{margin:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-legs{
+ grid-area:legs;display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:5px!important;padding:0!important;height:auto!important;min-height:0!important
 }
-.bp-row-asset,.bp-row-leg,.bp-row-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bp-row-leg,.bp-row-value{font-weight:550}.bp-row-value:nth-child(4){font-weight:750}
-.bp-row-strategy{background:#edf1f5;color:#526073;padding:1px 3px;font:11px/1.4 monospace}
-.bp-caret{font-size:19px;color:#708296}.bp-card[data-expanded=true] .bp-caret{transform:rotate(90deg)}
-.bp-row-rank{color:var(--rank,#536679);font-weight:700}
-.bp-row-status{font-size:12px;color:#815b28}.bp-card[data-state=active] .bp-row-status{color:#17684e}
-.bp-row-warn{margin-left:4px;color:#96530b}
-html body #basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=false]>:not(.bp-row):not(.bp-card-foot){display:none!important}
-html body #basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=false]>.bp-card-foot{
- display:flex!important;align-items:center!important;justify-content:flex-end!important;position:absolute;right:8px;top:0;height:45px;gap:6px!important;
- margin:0!important;padding:0!important;border:0!important;background:transparent
+html body #basis-pane .bp-board[data-view=list] .bp-leg{min-height:0!important;height:auto!important;padding:0!important;border:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics{
+ grid-area:metrics;grid-template-columns:repeat(2,minmax(0,1fr))!important;min-height:0!important;height:auto!important;margin:0!important
 }
-html body #basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=false]>.bp-card-foot :not([data-action=copy]):not([data-action=radar]){display:none!important}
-html body #basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=false]>.bp-card-foot :is(button,a){
- font:13px/1.3 system-ui,sans-serif!important;min-height:32px!important;padding:3px!important;margin:0!important;border:0!important;background:transparent!important;box-shadow:none!important
+html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{padding:3px 1px!important;min-height:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer{grid-area:transfer;min-width:0;width:100%;max-width:100%;overflow-x:auto}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
+ grid-area:actions;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;gap:4px!important;height:auto!important;
+ margin:0!important;padding:0!important;border:0!important
 }
-#basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=true]>:not(.bp-row){margin-inline:10px}
-@container(max-width:850px){
- #basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list] .bp-row{--list-cols:minmax(74px,1fr) repeat(2,minmax(65px,1fr)) 70px 42px minmax(64px,.8fr) 80px;gap:5px}
- .bp-row-head>:is(:nth-child(5),:nth-child(6)),.bp-row>:is(:nth-child(5),:nth-child(6)){display:none}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){margin:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-period-warning{grid-column:1/-1;margin:4px 0 0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-warning-space{display:none!important}
+@container(max-width:750px){
+ #basis-pane .bp-row-head{display:none!important}
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:"name actions" "legs metrics" "transfer transfer"!important;row-gap:7px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-end!important}
 }
-@container(max-width:590px){
- #basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list] .bp-row{--list-cols:minmax(65px,1fr) repeat(2,minmax(0,1fr)) 64px;gap:4px;padding-inline:4px;font-size:12px}
- .bp-row-head>:nth-child(n+5),.bp-row>:nth-child(n+5){display:none}
- html body #basis-pane .bp-board[data-view=list]>.bp-card[data-expanded=false]>.bp-card-foot{display:none!important}
- .bp-row .bp-caret{font-size:15px}.bp-row .bp-row-expand{gap:2px!important}
-}
-
-.bp-narrow-warn{display:none}
-@container(max-width:590px){
- .bp-narrow-warn{display:inline;margin-left:0}
- .bp-card[data-state=expired] .bp-row-expand .bp-row-asset{color:#746451;text-decoration:line-through}
+@container(max-width:520px){
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{
+  grid-template-areas:"name name" "legs legs" "metrics metrics" "transfer transfer" "actions actions"!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-name{width:auto}
+ html body #basis-pane .bp-board[data-view=list] .bp-legs{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-start!important}
 }
