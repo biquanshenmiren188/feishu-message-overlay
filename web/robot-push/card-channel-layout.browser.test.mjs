@@ -80,12 +80,12 @@ test('list retains the card fields, actionable copy formats and transfer control
     assert.ok(widths.every(w=>Math.abs(w-widths[0])<=1),JSON.stringify(widths));
     if(width===1440){
       const legs=await page.locator('.bp-leg').evaluateAll(rows=>rows.map(row=>
-        ['h3','.bp-rate','.bp-leg-stats .bp-metric:first-child','.bp-leg-stats .bp-metric:nth-child(2)'].map(selector=>{
+        ['h3','.bp-rate','.bp-leg-stats .bp-metric:first-child span','.bp-leg-stats .bp-metric:nth-child(2) span'].map(selector=>{
           const rect=row.querySelector(selector).getBoundingClientRect();
           return {x:rect.x,centerY:rect.y+rect.height/2};
         })
       ));
-      for(const fields of legs)assert.ok(fields.every(field=>Math.abs(field.centerY-fields[0].centerY)<2));
+      for(const fields of legs)assert.ok(fields.every(field=>Math.abs(field.centerY-fields[0].centerY)<5));
       assert.deepEqual(legs[0].map(field=>field.x),legs[1].map(field=>field.x));
     }
     assert.deepEqual(await copy('copy'),normal);

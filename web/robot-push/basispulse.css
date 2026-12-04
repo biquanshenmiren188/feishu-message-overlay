@@ -222,6 +222,7 @@ html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-stats{
   html body #basis-pane .bp-board[data-view=list] .bp-leg :is(.bp-leg-main,.bp-leg-stats){display:contents!important}
   html body #basis-pane .bp-board[data-view=list] .bp-leg h3{grid-area:1 / 1!important;justify-content:flex-start!important}
   html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-rate{grid-area:1 / 2!important;justify-content:flex-start!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric{justify-content:flex-start!important}
   html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric:first-child{grid-area:1 / 3!important}
   html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric:nth-child(2){grid-area:1 / 4!important}
  }
