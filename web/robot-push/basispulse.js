@@ -4,6 +4,7 @@ import {createCardPolicy} from './card-policy.js?v=20261028-feed1';
 import { Opportunities, assetName, opportunityState } from './basispulse-model.js?v=20261025-retention1';
 import { cardNode } from './basispulse-card.js?v=20261010gc1';
 import { radarMatrix } from './basispulse-transfers.js?v=push-traffic-20261009';
+import {createCardViews} from './basispulse-views.js';
 document.body.classList.add('basis-mode');
 const main = document.querySelector('#basis-pane') || document.querySelector('main');
 const el = (tag, cls, text) => { const n=document.createElement(tag); if(cls)n.className=cls; if(text!==undefined)n.textContent=text; return n; };
@@ -12,6 +13,7 @@ const headingLink=el('a','bp-heading-link','卡片推送'); headingLink.href='ht
 const board=el('section','bp-board'); board.setAttribute('aria-label','BasisPulse 机会列表');
 const empty=el('p','bp-empty','正在读取机会…');
 main.append(tools,board,empty);
+createCardViews(board,tools);
 const model=new Opportunities(), nodes=new Map(); let envelope=null, failed=false;
 // Commit ordinary card value changes together; connection recovery is immediate.
 // Transfer evidence comes with the push; do not start per-coin API polling.
@@ -45,7 +47,7 @@ function renderCards(deferStructure) {
       if(focus)node.card.querySelector(`[data-action="${focus}"]`)?.focus({preventScroll:true});
     }
     if(!node)continue;
-    node.card.classList.toggle('bp-expired',!live); node.card.dataset.state=state; const ageText=live?`ACTIVE ${duration(c.data.enteredAt,now)}`:state==='expired'?'已失效':state==='pending'?'待确认':'待恢复';if(!deferStructure&&node.age.textContent!==ageText)node.age.textContent=ageText;
+    node.card.classList.toggle('bp-expired',!live); node.card.dataset.state=state; const ageText=live?`ACTIVE ${duration(c.data.enteredAt,now)}`:state==='expired'?'已失效':state==='pending'?'待确认':'待恢复';if(!deferStructure&&node.age.textContent!==ageText){node.age.textContent=ageText;}
     const desired=board.children[shown-1]; if(!deferStructure && desired!==node.card)board.insertBefore(node.card,desired || null);
   }
   for(const [id,node]of nodes)if(!keep.has(id)){

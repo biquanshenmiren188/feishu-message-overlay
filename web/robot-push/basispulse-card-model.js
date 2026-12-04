@@ -1,11 +1,36 @@
 // Parse only explicit source statements; an absent chain is never inferred open.
-export function chainName(value) {
+// Only exact, verified names are aliases. Keep qualifiers such as USDT0 intact.
+const networkAliases = new Map(Object.entries({
+  ETH: ['ETH', 'ERC20', 'Ethereum', 'Ethereum (ERC20)'],
+  BNB: ['BSC', 'BEP20', 'BNB', 'BNB Smart Chain', 'BNB Smart Chain (BEP20)', 'BNB Chain', 'BSC (BEP20)'],
+  TON: ['TON', 'Open Network', 'The Open Network', 'The Open Network (TON)'],
+  SOL: ['SOL', 'Solana'], TRX: ['TRX', 'TRC20', 'Tron', 'Tron (TRC20)'],
+  BTC: ['BTC', 'Bitcoin', 'BTC-Bitcoin', 'BTC (SegWit)', 'SegWitBTC'],
+  BASE: ['Base'],
+  'Arbitrum One': ['Arbitrum One'], Optimism: ['Optimism', 'OP Mainnet'],
+  'Optimism (USDT0)': ['Optimism (USDT0)', 'OP Mainnet (USDT0)'],
+  'Monad (USDT0)': ['Monad (USDT0)'],
+  'zkSync Era': ['zkSync Era'],
+  'Avalanche C-Chain': ['AVAXC', 'AVAX C-Chain', 'Avalanche C-Chain', 'CAVAX'],
+  'Polygon PoS': ['Polygon PoS', 'Polygon', 'MATIC'], Aptos: ['APT', 'Aptos'],
+  NEAR: ['NEAR', 'NEAR Protocol'], Tezos: ['XTZ', 'Tezos'],
+  'Asset Hub Polkadot': ['Asset Hub Polkadot', 'Statemint'], Plasma: ['Plasma'],
+  Kaia: ['Kaia'], Scroll: ['Scroll'], Sui: ['Sui']
+}).flatMap(([label, aliases]) => aliases.map(alias => [alias.toUpperCase().replace(/[ ()_-]/g,''), label])));
+const networkSpellings = new Map([
+  'STABLE', 'Robinhood', 'Starknet', 'Plume', 'Katana', 'Monad', 'Allora',
+  'Fogo', 'opBNB', 'Mantra', 'Frax', 'AstrEvm', 'ABCore', 'Nero'
+].map(label => [label.toUpperCase(), label]));
+const gateNetworks = new Map(Object.entries({
+  TON:'TON memo', 'TON MEMO':'TON memo', 'THE OPEN NETWORK (TON MEMO)':'TON memo', GRAM:'GRAM', ARBEVM:'Arbitrum One', OPETH:'Optimism', BASEEVM:'BASE', DOTSM:'Asset Hub Polkadot',
+  XPL:'Plasma', MON:'Monad', ZKSERA:'zkSync Era', WLD:'World Chain'
+}));
+export function chainName(value, exchange='') {
   const name=value.trim();
-  if (/^(ERC[- ]?20|ETH|ETHEREUM(?:\s*\(ERC20\))?)$/i.test(name)) return 'ETH';
-  if (/^(BSC|BEP[- ]?20|BNB(?: SMART CHAIN)?(?:\s*\(BEP20\))?)$/i.test(name)) return 'BNB';
-  if (/^(TON|(?:THE )?OPEN NETWORK(?:\s*\(TON\))?)$/i.test(name)) return 'TON';
-  if (/^BASE$/i.test(name)) return 'BASE';
-  return name;
+  if (/^(?:BTC[ _-]*)?LIGHTNING(?:[ _-]*NETWORK)?$/i.test(name)) return null;
+  if (exchange==='gate' && gateNetworks.has(name.toUpperCase())) return gateNetworks.get(name.toUpperCase());
+  if ((exchange==='aster' || exchange==='binance') && name.toUpperCase()==='ARBITRUM') return 'Arbitrum One';
+  return networkSpellings.get(name.toUpperCase()) ?? networkAliases.get(name.toUpperCase().replace(/[ ()_-]/g,'')) ?? name;
 }
 export function periodWarning(legs) {
   if(legs?.length!==2 || legs.some(l=>l.spot!==false || !Number.isFinite(l.hours) || l.hours<=0))return null;
@@ -14,9 +39,10 @@ export function periodWarning(legs) {
 export function strategyCopy(data) {
   const legs=data.details?.legs || [], [buy,sell]=legs;
   const allowed=new Set(['binance','bitget','bybit','gate','okx','aster','hyperliquid']);
-  if(!buy || !sell || !['SF','FS','FF'].includes(data.strategy) || !allowed.has(buy.exchange) || !allowed.has(sell.exchange)) return null;
+  if(!buy || !sell || !['SF','FS','FF','SS'].includes(data.strategy) || !allowed.has(buy.exchange) || !allowed.has(sell.exchange)) return null;
   if(data.strategy==='FS' && ['aster','hyperliquid'].includes(sell.exchange))return null;
-  if(Boolean(buy.spot)!==(data.strategy==='SF') || Boolean(sell.spot)!==(data.strategy==='FS'))return null;
+  if(data.strategy==='SS' && (buy.exchange===sell.exchange || buy.spot!==true || sell.spot!==true))return null;
+  if(Boolean(buy.spot)!==(data.strategy==='SF'||data.strategy==='SS') || Boolean(sell.spot)!==(data.strategy==='FS'||data.strategy==='SS'))return null;
   const symbol=leg=>{
     const raw=String(leg.symbol || '').toUpperCase();
     const pair=leg.exchange==='okx' && leg.spot===false && /^[\p{L}\p{Nd}]+-USDT-SWAP$/u.test(raw)?raw.slice(0,-5):raw;

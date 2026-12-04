@@ -12,3 +12,271 @@
 
 /* Both legs support GC: outline only the copy action, preserving card colors. */
 .bp-card.bp-gc-both [data-action="copy-gc"]{border:3px solid #008b6b!important;color:#007453!important;padding-block:0!important;line-height:14px!important;box-sizing:border-box}
+
+/* Compact deposit and withdrawal labels on BOT cards. */
+.bp-card .bp-transfer-labels{min-width:0;max-width:100%;overflow-x:auto}
+.bp-card .bp-transfer-labels table{width:100%;table-layout:auto}
+.bp-card .bp-transfer-labels .bp-transfer-pair{display:flex;justify-content:center;gap:2px;white-space:nowrap}
+.bp-card .bp-transfer-labels .bp-transfer-pair span{display:inline-block;border-radius:3px;padding:0 2px;font:600 11px/16px Arial,"Microsoft YaHei",sans-serif;color:#855108;background:#fff2d7}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-open{color:#135c36;background:#def3e5}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-closed{color:#95202c;background:#ffe4e7}
+.bp-card .bp-transfer-labels .bp-transfer-pair .bp-transfer-unknown{color:#526174;background:#edf0f4}
+/* Opportunity list and per-venue raw channels */
+#basis-pane {container-type:inline-size}
+.bp-views{display:inline-flex;align-items:center;border:1px solid #d7e1eb;border-radius:7px;background:#f2f5f9;padding:2px;gap:2px}
+html body #basis-pane .bp-views button{font:600 13px/22px system-ui,sans-serif;min-height:28px;color:#536476;background:transparent;border:0;border-radius:5px;padding:1px 10px;cursor:pointer}
+html body #basis-pane .bp-views button[aria-pressed=true]{color:#1264aa;background:#fff;box-shadow:0 1px 4px #22334426}
+#basis-pane{container-name:opportunities;--list-columns:95px minmax(156px,1fr) 149px minmax(192px,255px) 124px}
+#basis-pane .bp-row-head,html body #basis-pane .bp-board[data-view=list]>.bp-card{
+ display:grid!important;grid-template-columns:var(--list-columns)!important;column-gap:8px!important;align-items:center!important;
+ padding:4px 8px!important;box-sizing:border-box
+}
+#basis-pane .bp-row-head{background:#f0f4f8;color:#506073;font-size:13px;border-block:1px solid #dce3ec}
+#basis-pane .bp-row-head[hidden]{display:none!important}
+html body #basis-pane .bp-board[data-view=list]{grid-template-columns:minmax(0,1fr)!important;gap:0!important;align-content:start!important}
+html body #basis-pane .bp-board[data-view=list]>.bp-card{
+ grid-template-areas:"name legs metrics transfer actions"!important;grid-template-rows:auto!important;grid-auto-rows:auto!important;
+ row-gap:0!important;height:auto!important;min-height:0!important;margin:0!important;border:0!important;border-bottom:1px solid #dae2ea!important;border-radius:0!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card-head{grid-area:name;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;border:0!important;padding:0!important;gap:4px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-name{width:100%}
+html body #basis-pane .bp-board[data-view=list] .bp-age{display:none!important}
+html body #basis-pane .bp-board[data-view=list] .bp-level{margin:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-legs{
+ grid-area:legs;align-self:center!important;display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:3px!important;padding:0!important;height:auto!important;min-height:0!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg{min-height:0!important;height:auto!important;padding:0!important;border:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics{
+ grid-area:metrics;align-self:center!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;min-height:0!important;height:auto!important;margin:0!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{padding:3px 1px!important;min-height:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer{grid-area:transfer;align-self:center!important;min-width:0;width:100%;max-width:100%;overflow-x:auto}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th{white-space:nowrap}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
+ grid-area:actions;align-self:center!important;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;gap:4px!important;height:auto!important;
+ margin:0!important;padding:0!important;border:0!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){margin:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-period-warning{grid-column:1/-1;margin:4px 0 0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-warning-space{display:none!important}
+
+/* Use the pane width for both the toolbar and the opportunity rows. */
+html body #basis-pane .bp-tools[data-view=list]{
+ display:flex!important;flex-flow:row wrap!important;align-items:center!important;gap:4px 10px!important
+}
+html body #basis-pane .bp-tools[data-view=list] h1,
+html body #basis-pane .bp-tools[data-view=list] .bp-policy{
+ width:auto!important;flex:0 1 auto!important;margin-block:0!important
+}
+html body #basis-pane .bp-tools[data-view=list] .bp-policy{margin-inline-start:auto!important}
+html body #basis-pane .bp-board[data-view=list] .bp-leg{
+ display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap!important;gap:0 7px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg-main,
+html body #basis-pane .bp-board[data-view=list] .bp-leg-stats{
+ display:flex!important;align-items:center!important;flex-flow:row wrap!important;gap:0 5px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg h3,
+html body #basis-pane .bp-board[data-view=list] .bp-rate{
+ margin:0!important;padding:0!important;align-items:center!important;min-height:0!important;height:auto!important;line-height:18px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-rate strong{font-size:13px!important;line-height:18px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric{
+ display:flex!important;flex-flow:row nowrap!important;align-items:baseline!important;gap:3px!important;margin:0!important;line-height:15px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{
+ justify-content:center!important;gap:0!important;padding:2px 1px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){
+ padding:2px 5px!important;min-height:24px!important;line-height:18px!important
+}
+@container opportunities (max-width:795px){
+ #basis-pane .bp-row-head{display:none!important}
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:"name actions" "legs metrics" "transfer transfer"!important;row-gap:4px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-end!important}
+}
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{
+  grid-template-areas:"name name" "legs legs" "metrics metrics" "transfer transfer" "actions actions"!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-name{width:auto}
+ html body #basis-pane .bp-board[data-view=list] .bp-legs{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-start!important}
+}
+
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head{align-items:center!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-live{order:0!important;width:auto!important}
+ html body #basis-pane .bp-tools[data-view=list] .bp-policy{flex-wrap:wrap!important;margin-inline-start:0!important}
+}
+@media(pointer:coarse){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){min-width:44px!important;min-height:44px!important}
+}
+@container opportunities (max-width:340px){
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{flex-flow:column nowrap!important;gap:0!important}
+}
+
+/* Bounded list columns, grouped channels and fixed action positions. */
+html body #basis-pane .bp-board[data-view=list]{padding:3px 0!important;gap:3px!important;background:#ecf1f5!important}
+html body #basis-pane .bp-board[data-view=list]>.bp-card{border:1px solid #b5c3cf!important;border-left:4px solid #8296a7!important;border-radius:6px!important;background:white!important;padding:3px 8px!important}
+html body #basis-pane .bp-board[data-view=list]>.bp-card:nth-child(even){background:#f5f8fb!important}
+html body #basis-pane .bp-board[data-view=list]>.bp-card,html body #basis-pane .bp-row-head{column-gap:7px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics{background:transparent!important;border:0!important;gap:1px 5px!important;align-self:center!important}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{align-items:flex-start!important;justify-content:center!important;border:0!important;padding:1px!important;line-height:14px!important;}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics span{font:11px/13px system-ui,sans-serif!important}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics strong{font:650 13px/15px system-ui,sans-serif!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer{overflow:visible!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table{width:100%!important;min-width:0!important;table-layout:fixed!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table :is(th,td){font-size:11px!important;padding:1px 2px!important;width:auto!important;min-width:0!important;white-space:normal!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair{gap:1px!important;align-items:center!important;font:10px/15px system-ui;color:#718191}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span{min-width:0!important;padding:0 2px!important;font:600 11px/15px system-ui!important}
+
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
+ width:min(100%,124px)!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+ grid-template-rows:repeat(2,24px)!important;grid-template-areas:"copy gc" "manage radar"!important;gap:2px 4px!important
+}
+html body #basis-pane .bp-row-head span:last-child{text-align:center}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){
+ display:flex!important;justify-content:center!important;align-items:center!important;
+ box-sizing:border-box!important;width:100%!important;min-width:0!important;height:24px!important;min-height:24px!important;
+ font:600 12px/16px system-ui,sans-serif!important;white-space:nowrap!important;padding:0 2px!important
+}
+#basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=copy]{grid-area:copy}#basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=copy-gc]{grid-area:gc}
+#basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=manage-rules]{grid-area:manage}#basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=radar]{grid-area:radar}
+html body #basis-pane .bp-board[data-view=list] .bp-card-head{
+ display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto auto!important;align-content:center!important;justify-items:start!important;gap:4px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card-head .bp-live{display:none!important}
+html body #basis-pane .bp-board[data-view=list] .bp-name{position:static!important;grid-area:1 / 1!important;display:flex!important;align-items:center!important;gap:4px!important;flex-wrap:wrap!important;width:auto!important}
+html body #basis-pane .bp-board[data-view=list] .bp-level{position:static!important;inset:auto!important;grid-area:2 / 1!important;transform:none!important;justify-self:start!important;margin:0!important}
+html body #basis-pane .bp-board[data-view=list] .bp-strategy{
+ display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ min-width:24px!important;padding:1px 4px!important;box-sizing:border-box!important;border:1px solid #b2c4d5!important;border-radius:4px!important;
+ font:750 12px/16px system-ui,sans-serif!important;color:#304f67!important;background:#eaf0f5!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card:has(.bp-leg:nth-child(2)):not(:has(.bp-spot-leg)) .bp-strategy{color:#234da5!important;background:#e8efff!important;border-color:#aabeed!important}
+html body #basis-pane .bp-board[data-view=list] .bp-card:has(.bp-spot-leg:first-child):has(.bp-leg:last-child:not(.bp-spot-leg)) .bp-strategy{color:#086350!important;background:#dcf3e9!important;border-color:#94c9b9!important}
+
+html body #basis-pane .bp-board[data-view=list] .bp-name{
+ display:grid!important;grid-template-columns:minmax(0,1fr) 26px!important;width:100%!important;min-width:0!important;gap:4px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-name h2{min-width:0!important;justify-self:start!important;overflow-wrap:anywhere!important}
+html body #basis-pane .bp-board[data-view=list] .bp-name .bp-strategy{
+ width:26px!important;min-width:26px!important;padding-inline:0!important;justify-self:start!important
+}
+
+html body #basis-pane :is(.bp-tools[data-view=list],.bp-row-head,.bp-board[data-view=list]){width:100%;max-width:100%;box-sizing:border-box}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th:first-child{width:52px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th{overflow-wrap:anywhere!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-table td{overflow-wrap:anywhere!important;padding-inline:1px!important}
+html body .bp-card table.bp-transfer-group,
+html body #basis-pane .bp-board[data-view=list] table.bp-transfer-wide{display:none!important}
+html body #basis-pane .bp-board[data-view=list] table.bp-transfer-group{display:table!important;margin-block:2px}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair{flex-wrap:wrap;white-space:normal}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span[data-short]{font-size:0!important;line-height:14px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span[data-short]::after{content:attr(data-short);font:600 11px/14px system-ui,sans-serif}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair::before{content:'/';order:1}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span:last-child{order:2}
+@container opportunities (max-width:795px){
+ html body #basis-pane .bp-board[data-view=list] .bp-transfer::before{content:'各链充提（充 / 提）';display:block;color:#526575;font:11px/15px system-ui,sans-serif}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head{width:95px;max-width:100%}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-self:end}
+}
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-self:start}
+}
+@media(pointer:coarse){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{grid-template-rows:repeat(2,44px)!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){height:44px!important;min-height:44px!important}
+}
+
+@container opportunities (min-width:1000px){
+ #basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list]{--list-columns:86px minmax(0,1fr) 250px clamp(198px,20cqi,275px) 104px}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{gap:3px 8px!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{
+  display:grid!important;grid-template-columns:max-content minmax(max-content,1fr)!important;align-items:baseline!important;gap:2px!important;padding:0!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics span{white-space:nowrap!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics strong{font-size:12px!important;white-space:nowrap!important;justify-self:end}
+ html body #basis-pane .bp-board[data-view=list] .bp-period-warning{padding:1px 5px!important;margin-top:2px!important}
+}
+
+/* Choose a common layout from the available leg width, independent of live values. */
+html body #basis-pane .bp-board[data-view=list] .bp-legs{container:trade-legs / inline-size;min-width:0}
+html body #basis-pane .bp-board[data-view=list] .bp-leg{
+ display:grid!important;grid-template-columns:minmax(0,1fr)!important;grid-template-rows:none!important;grid-auto-rows:auto!important;gap:1px 0!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-main{grid-area:1 / 1!important}
+html body #basis-pane .bp-board[data-view=list] .bp-leg h3{
+ flex-flow:row nowrap!important;white-space:nowrap!important;width:max-content!important;gap:3px!important;
+ font:650 12px/18px system-ui,sans-serif!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-stats{
+ grid-area:2 / 1!important;justify-content:flex-start!important;align-self:center!important;padding:0!important
+}
+@container opportunities (min-width:521px){
+ @container trade-legs (min-width:309px){
+  html body #basis-pane .bp-board[data-view=list] .bp-leg{
+   grid-template-columns:minmax(107px,1fr) minmax(73px,.8fr) minmax(63px,.8fr) minmax(57px,.8fr)!important;
+   column-gap:3px!important
+  }
+  html body #basis-pane .bp-board[data-view=list] .bp-leg :is(.bp-leg-main,.bp-leg-stats){display:contents!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg h3{grid-area:1 / 1!important;justify-content:flex-start!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-rate{grid-area:1 / 2!important;justify-content:flex-start!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric{justify-content:flex-start!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric:first-child{grid-area:1 / 3!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric:nth-child(2){grid-area:1 / 4!important}
+ }
+}
+/* Two spot legs only need the venue and its 24-hour volume. */
+@container opportunities (min-width:521px){
+ @container trade-legs (min-width:205px){
+  html body #basis-pane .bp-board[data-view=list] .bp-legs:not(:has(.bp-leg:not(.bp-spot-leg))) .bp-leg{
+   grid-template-columns:minmax(116px,max-content) minmax(0,1fr)!important;column-gap:6px!important
+  }
+  html body #basis-pane .bp-board[data-view=list] .bp-legs:not(:has(.bp-leg:not(.bp-spot-leg))) .bp-leg :is(.bp-leg-main,.bp-leg-stats){display:contents!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-legs:not(:has(.bp-leg:not(.bp-spot-leg))) h3{grid-area:1 / 1!important;justify-content:flex-start!important}
+  html body #basis-pane .bp-board[data-view=list] .bp-legs:not(:has(.bp-leg:not(.bp-spot-leg))) .bp-leg-stats .bp-metric:first-child{grid-area:1 / 2!important;justify-content:flex-start!important}
+ }
+}
+@container opportunities (max-width:340px){
+ html body #basis-pane .bp-board[data-view=list] .bp-legs{grid-template-columns:minmax(0,1fr)!important}
+}
+
+/* Phone and Duo split panes share the touch layout at the panel's own width. */
+@media (pointer:coarse){
+ html body #basis-pane .bp-board[data-view=cards] .bp-card-foot :is(button,a){
+  min-height:44px!important;min-width:44px!important;height:auto!important
+ }
+}
+@container opportunities (max-width:795px){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
+  width:100%!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+  grid-template-rows:auto!important;grid-template-areas:"copy manage radar"!important;gap:4px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot:has([data-action=copy-gc]){
+  grid-template-columns:repeat(4,minmax(0,1fr))!important;grid-template-areas:"copy gc manage radar"!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a),
+ html body #basis-pane .bp-views button{min-height:44px!important;min-width:44px!important}
+}
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{padding:6px!important;row-gap:5px!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head{
+  width:100%;grid-template-columns:104px minmax(0,1fr)!important;grid-template-rows:auto!important;
+  align-items:center!important;column-gap:8px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head .bp-level{grid-area:1 / 2!important}
+}
+@container opportunities (min-width:341px) and (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-main{
+  flex-direction:column!important;align-items:flex-start!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-legs:has(.bp-leg:not(.bp-spot-leg)) .bp-leg-main{
+  min-height:38px
+ }
+}
