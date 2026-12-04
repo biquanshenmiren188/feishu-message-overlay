@@ -11,9 +11,9 @@ const digest=message=>createHash('sha256').update(JSON.stringify([message.id,mes
 const makeMessage=(id,coin='UNITREE',groupId='ordinary',stamp=Date.now()-60000)=>({id,groupId,senderType:'bot',title:`R0 +0.4% | ${coin} | FF`,body:`${coin} 期货套利\n买入：GATE\n卖出：ASTER`,sentAt:new Date(stamp).toISOString(),actions:[]});
 
 test('website feed uses saved per-code decisions for ordinary, pinned, history and sound', {skip:!engines&&'Playwright unavailable'},async t=>{
-  for(const [engineName,engine] of Object.entries(engines))for(const width of [1440,951,393,320])await t.test(`${engineName} ${width}px`,async t=>{
+  for(const [engineName,engine] of Object.entries(engines))for(const width of [1440,393,320])await t.test(`${engineName} ${width}px`,async t=>{
     const browser=await engine.launch({headless:true});t.after(()=>browser.close());
-    const context=await browser.newContext({viewport:{width,height:852},isMobile:width<1200,hasTouch:width<1200}),page=await context.newPage();
+    const context=await browser.newContext({viewport:{width,height:852}}),page=await context.newPage();
     const errors=[],requests=[];page.on('pageerror',error=>errors.push(error.message));
     let source={messages:[makeMessage('unitree'),makeMessage('btc','BTC'),makeMessage('muted','PREDICT')],pinned:{...makeMessage('strong','UNITREE','pinned'),title:'强信号聚集 | UNITREE | FF'},updatedAt:new Date().toISOString(),sourceConnected:true};
     let hidden=true,fail=false,enabled=true,gate=null,apiCount=0;
@@ -50,18 +50,7 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
 
     hidden=false;await refresh();await page.locator('#feed > [data-id="unitree"]').waitFor();
     assert.equal(await page.locator('#pinned > [data-id="strong"]').count(),1);assert.equal(await page.evaluate(()=>window.audioStarts),0);
-    const row=page.locator('#feed > [data-id="unitree"]');
-    if(width<1200){
-      await row.locator('.body p').last().waitFor({state:'visible'});
-      assert.equal(await row.locator('.body p').last().textContent(),'卖出：ASTER');
-      assert.equal(await row.getAttribute('role'),null);
-      assert.equal(await row.locator('.message-title').innerText(),source.messages[0].title);
-      await page.locator('#pinned > article .body').waitFor({state:'visible'});
-      await row.locator('.message-title').click();
-      assert.equal(await page.locator('#message-detail[open]').count(),0);
-    }else{
-      await row.click();await page.locator('#message-detail[open]').waitFor();
-    }
+    await page.locator('#feed > [data-id="unitree"]').click();await page.locator('#message-detail[open]').waitFor();
     hidden=true;
     if(width<900)await page.evaluate(()=>{const event=new Event('touchstart',{bubbles:true});Object.defineProperty(event,'touches',{value:[{clientY:100}]});document.querySelector('#board').dispatchEvent(event);});
     const revoked=await page.evaluate(()=>{document.dispatchEvent(new Event('radar-rules-saved'));return {count:document.querySelectorAll('#feed > article,#pinned > article').length,detail:document.querySelector('#message-detail').open};});

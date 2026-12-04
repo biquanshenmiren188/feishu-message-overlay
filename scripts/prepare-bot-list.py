@@ -18,18 +18,6 @@ def once(text, pattern, replacement):
 
 def prepare(html, bundle, url):
     html, bundle, channel_url = runpy.run_path(str(BASE / 'prepare-bot-transfer-networks.py'))['prepare'](html, bundle, url)
-    # Both installed entries build the original body before adding their desktop summary.
-    # Return the original title on phones and skip the whole summary/dialog binding there.
-    mobile_query = '(max-width: 640px), (max-width: 1199px) and (any-pointer: coarse)'
-    full_title = f'matchMedia("{mobile_query}").matches'
-    if full_title not in bundle:
-        compact = (r'if\((?P<append>[\w$]+\.append\([\w$]+\)),!(?P<detail>[\w$]+)\)\{'
-                   r'(?=let [\w$]+=[\w$]+\((?P<message>[\w$]+)\),[\w$]+=document\.createElement\("div"\);'
-                   r'(?P<title>[\w$]+)\.textContent=[^;]+?className="mobile-summary")')
-        bundle = once(bundle, compact, lambda m:
-                      f'if({m["append"]},!{m["detail"]}&&{full_title})'
-                      f'{{{m["title"]}.textContent={m["message"]}.title||{m["title"]}.textContent}}'
-                      f'else if(!{m["detail"]}){{')
     # Use the source strategy builder for ordinary copy. Keep the installed GC and clipboard handlers.
     model = (SOURCE / 'basispulse-card-model.js').read_text(encoding='utf8')
     strategy = model[model.index('export function strategyCopy'):model.index('// Confirmed against')].strip()
