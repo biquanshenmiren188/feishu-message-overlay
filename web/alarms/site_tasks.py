@@ -8,6 +8,8 @@ SOURCES = {'tbtc-price': ('alarm-price',), 'tbtc-large-sale': ('alarm-sale',),
            'tbtc-backed-mint': ('alarm-mint',)}
 
 
+FUNDS = {'funds-vault': 'stusds-vault', 'funds-refill': 'htx-wbtc', 'funds-withdraw': 'htx-wbtc'}
+
 def since(rule):
     start = 0.0
     for key in SOURCES[rule]:
@@ -36,9 +38,9 @@ BARK_MODES = ('active', 'critical-once', 'critical')
 
 
 def bark_mode(rule_id):
-    key = 'bot-bark' if rule_id == 'bot-bark' else SOURCES.get(rule_id, ('price-alerts',))[0]
+    key = FUNDS.get(rule_id) or ('bot-bark' if rule_id == 'bot-bark' else SOURCES.get(rule_id, ('price-alerts',))[0])
     try:
         mode = (ROOT / (key + '.mode')).read_text().strip()
         return mode if mode in BARK_MODES else 'active'
     except FileNotFoundError:
-        return 'active' if key == 'bot-bark' else 'critical'
+        return 'active' if key == 'bot-bark' or rule_id in FUNDS else 'critical'
