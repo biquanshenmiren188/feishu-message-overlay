@@ -246,3 +246,37 @@ html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-stats{
 @container opportunities (max-width:340px){
  html body #basis-pane .bp-board[data-view=list] .bp-legs{grid-template-columns:minmax(0,1fr)!important}
 }
+
+/* Phone and Duo split panes share the touch layout at the panel's own width. */
+@media (pointer:coarse){
+ html body #basis-pane .bp-board[data-view=cards] .bp-card-foot :is(button,a){
+  min-height:44px!important;min-width:44px!important;height:auto!important
+ }
+}
+@container opportunities (max-width:795px){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
+  width:100%!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+  grid-template-rows:auto!important;grid-template-areas:"copy manage radar"!important;gap:4px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot:has([data-action=copy-gc]){
+  grid-template-columns:repeat(4,minmax(0,1fr))!important;grid-template-areas:"copy gc manage radar"!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a),
+ html body #basis-pane .bp-views button{min-height:44px!important;min-width:44px!important}
+}
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list]>.bp-card{padding:6px!important;row-gap:5px!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head{
+  width:100%;grid-template-columns:104px minmax(0,1fr)!important;grid-template-rows:auto!important;
+  align-items:center!important;column-gap:8px!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head .bp-level{grid-area:1 / 2!important}
+}
+@container opportunities (min-width:341px) and (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list] .bp-leg .bp-leg-main{
+  flex-direction:column!important;align-items:flex-start!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-legs:has(.bp-leg:not(.bp-spot-leg)) .bp-leg-main{
+  min-height:38px
+ }
+}

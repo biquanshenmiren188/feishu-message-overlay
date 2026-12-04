@@ -96,6 +96,12 @@ test('list retains the card fields, actionable copy formats and transfer control
     assert.equal(await page.locator('.bp-metrics strong').count(),4);
     assert.equal(await page.locator('.bp-age').isVisible(),false);
     assert.equal(await page.locator('.bp-window').isVisible(),false);
+    if(width===390){
+      const actions=await page.locator('.bp-card-foot :is(button,a)').evaluateAll(nodes=>nodes.map(node=>{
+        const {top,width,height}=node.getBoundingClientRect();return {top,width,height};
+      }));
+      assert.ok(actions.every(b=>b.width>=44 && b.height>=44 && Math.abs(b.top-actions[0].top)<1));
+    }
     const widths=await page.locator('#basis-pane').evaluate(pane=>[
       pane.clientWidth,...['main','.bp-card'].map(selector=>pane.querySelector(selector).getBoundingClientRect().width)
     ]);
