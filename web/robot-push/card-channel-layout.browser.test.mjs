@@ -45,6 +45,21 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     ['GATE','可充停提','可充停提'],
     ['BINANCE','未知未知','停充可提']
   ]});
+  for(const width of [1060,880,520,390,320]){
+    await page.locator('#basis-pane').evaluate((pane,w)=>{pane.style.width=w+'px';},width);
+    const positions=await page.locator('.bp-spot-leg').evaluateAll(legs=>legs.map(leg=>{
+      const [side,venue]=Array.from(leg.querySelector('h3').children,el=>el.getBoundingClientRect());
+      const volume=leg.querySelector('.bp-leg-stats .bp-metric span').getBoundingClientRect();
+      return {sideY:side.y+side.height/2,venueY:venue.y+venue.height/2,venueEnd:venue.right,
+        end:leg.getBoundingClientRect().right,volumeX:volume.x,volumeY:volume.y+volume.height/2};
+    }));
+    for(const p of positions){
+      assert.ok(Math.abs(p.sideY-p.venueY)<3 && p.venueEnd<=p.end+1,JSON.stringify({width,p}));
+      if(width===1060){
+        assert.ok(Math.abs(p.volumeY-p.venueY)<5 && p.volumeX>=p.venueEnd && p.volumeX-p.venueEnd<60,JSON.stringify(p));
+      }
+    }
+  }
 });
 
 test('list retains the card fields, actionable copy formats and transfer controls across widths', {skip: !chromium}, async t => {
