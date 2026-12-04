@@ -77,7 +77,9 @@ function card(message,pinned=false,detail=false){
  const header=document.createElement('div');header.className='message-head';header.dataset.tone=message.headerTone||'grey';const title=document.createElement('h2');title.className='message-title';title.textContent=mobileSummary(message).title||message.title||(pinned?'置顶群最新一条':'机器人消息');
  const time=document.createElement('time');time.dateTime=message.sentAt;time.textContent=timeUTC8(message.sentAt);time.title=new Date(Date.parse(message.sentAt)+8*3600000).toISOString().slice(0,19).replace('T',' ')+' UTC+8';header.append(title,time);article.append(header);
  const body=document.createElement('div');body.className='body';for(const line of message.body.split(/\r\n|\r|\n/)){const p=document.createElement('p');bodyText(p,line);if(!line)p.append(document.createElement('br'));body.append(p);}article.append(body);
- if(!detail){
+ if(!detail && matchMedia('(max-width: 640px), (max-width: 1199px) and (any-pointer: coarse)').matches){
+  title.textContent=message.title||title.textContent;
+ }else if(!detail){
   const summary=mobileSummary(message),compact=document.createElement('div');compact.className='mobile-summary';
   title.textContent=summary.title||title.textContent;
   for(const [name,text] of Object.entries({spread:summary.spread,signals:summary.signals,risk:summary.warning?summary.risk:''})){if(!text)continue;const row=document.createElement('p');row.className='summary-'+name;row.textContent=text;row.title=text;if(name==='risk')row.dataset.warning=String(summary.warning);compact.append(row);}
