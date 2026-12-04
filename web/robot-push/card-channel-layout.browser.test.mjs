@@ -33,7 +33,9 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     const {radarMatrix}=await import('./basispulse-transfers.js');
     const now=Date.now(), legs=[{exchange:'gate',symbol:'APE_USDT',spot:true},{exchange:'binance',symbol:'APEUSDT',spot:true}];
     const wallets=legs.map((leg,i)=>({key:leg.exchange+':APE',text:i?'【官方｜Binance】：充关/提开 Ethereum (ERC20)':'【官方｜Gate】：充开/提关 APE,ETH',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString(),refreshFailed:false}));
-    const {card}=cardNode({data:{id:'test',asset:'APE',details:{legs}}},radarMatrix(legs,()=>null,now,wallets));
+    const deposit={exchange:'bitget',summary:'钱包维护暂停充值',deadline:'2026-11-01T00:31:00Z'};
+    const newsWarnings=[deposit,{...deposit},{...deposit,summary:'钱包维护暂停提币'},{...deposit,deadline:'2026-11-02T00:31:00Z'}];
+    const {card}=cardNode({data:{id:'test',asset:'APE',details:{legs,newsWarnings}}},radarMatrix(legs,()=>null,now,wallets));
     board.append(card);
     return {
       initialView, view:board.dataset.view,
@@ -45,6 +47,11 @@ test('card defaults and horizontal channel headers retain each venue record', {s
     ['GATE','可充停提','可充停提'],
     ['BINANCE','未知未知','停充可提']
   ]});
+  const banner=page.locator('.bp-period-warning');
+  const notices=await banner.textContent();
+  assert.equal(await banner.getAttribute('aria-label'),notices);
+  assert.equal(notices.match(/暂停充值/g)?.length,2);
+  assert.equal(notices.match(/暂停提币/g)?.length,1);
   for(const width of [1060,880,520,390,320]){
     await page.locator('#basis-pane').evaluate((pane,w)=>{pane.style.width=w+'px';},width);
     const positions=await page.locator('.bp-spot-leg').evaluateAll(legs=>legs.map(leg=>{
@@ -71,7 +78,7 @@ test('list retains the card fields, actionable copy formats and transfer control
     createCardViews(board, document.querySelector('header'));
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}});
     const legs=['binance','bybit'].map((exchange,i)=>({exchange,symbol:'APEUSDT',spot:false,volume:i?1130000:139710000,oi:i?1210000:108950000,hours:i?8:1,rate:0.01}));
-    const data={id:'test',asset:'APE',strategy:'FF',trigger:'v2_price_window',v2Residual:{level:6,bps:30},details:{legs,indexBps:40}};
+    const data={id:'test',asset:'APE',strategy:'FF',trigger:'v2_price_window',v2Residual:{level:6,bps:30},details:{legs,netBps:26053,marketBps:26107,p75Bps:26489,indexBps:-40}};
     const rows=legs.map(leg=>({exchange:leg.exchange,cells:[['open','closed']]}));
     board.append(cardNode({data},{chains:['ETH'],rows}).card);
   });
@@ -82,7 +89,7 @@ test('list retains the card fields, actionable copy formats and transfer control
   const normal=await copy('copy'), gc=await copy('copy-gc');
   assert.equal(normal.buyEx,'binance');
   assert.equal(gc.buyEx,'gc-binance');
-  for(const width of [1440,768,390]){
+  for(const width of [1440,1060,1040,768,390]){
     await page.setViewportSize({width,height:900});
     await page.getByRole('button',{name:'列表',exact:true}).click();
     for(const item of await page.locator('.bp-name,.bp-level,.bp-leg h3,.bp-leg-stats strong,.bp-period,.bp-rate strong,.bp-metrics strong,.bp-transfer-table,.bp-period-warning').all())assert.ok(await item.isVisible(),await item.textContent());
@@ -93,7 +100,7 @@ test('list retains the card fields, actionable copy formats and transfer control
       pane.clientWidth,...['main','.bp-card'].map(selector=>pane.querySelector(selector).getBoundingClientRect().width)
     ]);
     assert.ok(widths.every(w=>Math.abs(w-widths[0])<=1),JSON.stringify(widths));
-    if(width===1440){
+    if(width>=1040){
       const legs=await page.locator('.bp-leg').evaluateAll(rows=>rows.map(row=>
         ['h3','.bp-rate','.bp-leg-stats .bp-metric:first-child span','.bp-leg-stats .bp-metric:nth-child(2) span'].map(selector=>{
           const rect=row.querySelector(selector).getBoundingClientRect();
@@ -102,11 +109,22 @@ test('list retains the card fields, actionable copy formats and transfer control
       ));
       for(const fields of legs)assert.ok(fields.every(field=>Math.abs(field.centerY-fields[0].centerY)<5));
       assert.deepEqual(legs[0].map(field=>field.x),legs[1].map(field=>field.x));
+      const metrics=await page.locator('.bp-metrics .bp-metric').evaluateAll(cells=>cells.map(cell=>{
+        const [label,value]=Array.from(cell.children,e=>e.getBoundingClientRect());
+        return {gap:value.left-label.right,offset:(value.top+value.bottom-label.top-label.bottom)/2,
+          overflow:value.right-cell.getBoundingClientRect().right};
+      }));
+      for(const m of metrics)assert.ok(m.gap>=0 && Math.abs(m.offset)<5 && m.overflow<=1,JSON.stringify({width,m}));
     }
     assert.deepEqual(await copy('copy'),normal);
     assert.deepEqual(await copy('copy-gc'),gc);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
+  await page.locator('#basis-pane').evaluate(pane=>{pane.style.width='256px';});
+  assert.ok(await page.locator('.bp-metrics .bp-metric').evaluateAll(cells=>cells.every(cell=>{
+    const [label,value]=Array.from(cell.children,e=>e.getBoundingClientRect());
+    return value.top>=label.bottom-1 && value.right<=cell.getBoundingClientRect().right+1;
+  })));
   // Desktop split view can have a phone-width pane without a narrow viewport.
   await page.setViewportSize({width:1440,height:900});
   await page.locator('#basis-pane').evaluate(pane=>{pane.style.width='320px';});

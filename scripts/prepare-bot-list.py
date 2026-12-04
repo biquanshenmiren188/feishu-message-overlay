@@ -24,6 +24,10 @@ def prepare(html, bundle, url):
     pattern = r'(?s)function ([\w$]+)\([\w$]+\)\{let [\w$]+=[\w$]+\.details\?\.legs\|\|\[\],\[[\w$]+,[\w$]+\]=[\w$]+,.*?ASTRO-QUICK-COPY:.*?null,2\)\}'
     if strategy[strategy.index('(data)'):] not in bundle:
         bundle = once(bundle, pattern, lambda m: strategy.replace('export function strategyCopy', 'function ' + m[1], 1))
+    # Deduplicate the displayed notices in both the visual banner and its accessible label.
+    notice_call = r'[\w$]+\([\w$]+,[\w$]+\.newsWarnings\)'
+    notice_site = rf'(?<=\=)(?:{notice_call}|\[\.\.\.new Set\({notice_call}\)\])(?=,[\w$]+=[\w$]+\("div",[\w$]+\.length\?"bp-period-warning")'
+    bundle = once(bundle, notice_site, lambda m: m[0] if m[0].startswith('[') else '[...new Set(' + m[0] + ')]')
     view = (SOURCE / 'basispulse-views.js').read_text(encoding='utf-8-sig').replace('export function', 'function', 1)
     css = (SOURCE / 'basispulse.css').read_text(encoding='utf8').split('/* Opportunity list and per-venue raw channels */')[1]
     marker = '/* Shared card list layout */'

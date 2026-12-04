@@ -102,7 +102,7 @@ export function cardNode(c, matrix) {
     const v=percent(detail[key]), m=metric(label,key==='netBps'?v.replace(/^\+/,''):v);
     metrics.append(m);
   }card.append(metrics);
-  const warnings=fundingWarnings(legs,detail.newsWarnings);
+  const warnings=[...new Set(fundingWarnings(legs,detail.newsWarnings))];
   const notice=el('div',warnings.length?'bp-period-warning':'bp-warning-space',warnings.join(' · '));
   if(warnings.length)notice.setAttribute('aria-label',warnings.join(' · '));else notice.setAttribute('aria-hidden','true');
   card.append(notice);
