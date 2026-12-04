@@ -121,8 +121,8 @@ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){
 }
 
 /* Bounded list columns, grouped channels and fixed action positions. */
-html body #basis-pane .bp-board[data-view=list]{padding:6px 0!important;gap:4px!important;background:#ecf1f5!important}
-html body #basis-pane .bp-board[data-view=list]>.bp-card{border:1px solid #b5c3cf!important;border-left:4px solid #8296a7!important;border-radius:6px!important;background:white!important;padding:5px 8px!important}
+html body #basis-pane .bp-board[data-view=list]{padding:3px 0!important;gap:3px!important;background:#ecf1f5!important}
+html body #basis-pane .bp-board[data-view=list]>.bp-card{border:1px solid #b5c3cf!important;border-left:4px solid #8296a7!important;border-radius:6px!important;background:white!important;padding:3px 8px!important}
 html body #basis-pane .bp-board[data-view=list]>.bp-card:nth-child(even){background:#f5f8fb!important}
 html body #basis-pane .bp-board[data-view=list]>.bp-card,html body #basis-pane .bp-row-head{column-gap:7px!important}
 html body #basis-pane .bp-board[data-view=list] .bp-metrics{background:transparent!important;border:0!important;gap:1px 5px!important;align-self:center!important}
@@ -137,12 +137,12 @@ html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span{min-width
 
 html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
  width:min(100%,124px)!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
- grid-template-rows:repeat(2,26px)!important;grid-template-areas:"copy gc" "manage radar"!important;gap:4px!important
+ grid-template-rows:repeat(2,24px)!important;grid-template-areas:"copy gc" "manage radar"!important;gap:2px 4px!important
 }
 html body #basis-pane .bp-row-head span:last-child{text-align:center}
 html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){
  display:flex!important;justify-content:center!important;align-items:center!important;
- box-sizing:border-box!important;width:100%!important;min-width:0!important;height:26px!important;min-height:26px!important;
+ box-sizing:border-box!important;width:100%!important;min-width:0!important;height:24px!important;min-height:24px!important;
  font:600 12px/16px system-ui,sans-serif!important;white-space:nowrap!important;padding:0 2px!important
 }
 #basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=copy]{grid-area:copy}#basis-pane .bp-board[data-view=list] .bp-card-foot [data-action=copy-gc]{grid-area:gc}
@@ -169,7 +169,7 @@ html body #basis-pane .bp-board[data-view=list] .bp-name .bp-strategy{
  width:26px!important;min-width:26px!important;padding-inline:0!important;justify-self:start!important
 }
 
-html body #basis-pane :is(.bp-tools[data-view=list],.bp-row-head,.bp-board[data-view=list]){max-width:888px;box-sizing:border-box}
+html body #basis-pane :is(.bp-tools[data-view=list],.bp-row-head,.bp-board[data-view=list]){width:100%;max-width:100%;box-sizing:border-box}
 html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th:first-child{width:52px!important}
 html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th{overflow-wrap:anywhere!important}
 html body #basis-pane .bp-board[data-view=list] .bp-transfer-table td{overflow-wrap:anywhere!important;padding-inline:1px!important}
@@ -192,4 +192,14 @@ html body #basis-pane .bp-board[data-view=list] .bp-transfer-pair span:last-chil
 @media(pointer:coarse){
  html body #basis-pane .bp-board[data-view=list] .bp-card-foot{grid-template-rows:repeat(2,44px)!important}
  html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){height:44px!important;min-height:44px!important}
+}
+
+@container opportunities (min-width:1024px){
+ #basis-pane .bp-row-head,#basis-pane .bp-board[data-view=list]{--list-columns:95px minmax(0,1fr) 248px 275px 124px}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{gap:3px 8px!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{
+  flex-flow:row wrap!important;align-items:baseline!important;justify-content:space-between!important;gap:2px!important;padding:0!important
+ }
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics strong{font-size:12px!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-period-warning{padding:1px 5px!important;margin-top:2px!important}
 }

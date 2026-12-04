@@ -74,6 +74,10 @@ test('list retains the card fields, actionable copy formats and transfer control
     assert.equal(await page.locator('.bp-metrics strong').count(),4);
     assert.equal(await page.locator('.bp-age').isVisible(),false);
     assert.equal(await page.locator('.bp-window').isVisible(),false);
+    const widths=await page.locator('#basis-pane').evaluate(pane=>[
+      pane.clientWidth,...['main','.bp-card'].map(selector=>pane.querySelector(selector).getBoundingClientRect().width)
+    ]);
+    assert.ok(widths.every(w=>Math.abs(w-widths[0])<=1),JSON.stringify(widths));
     assert.deepEqual(await copy('copy'),normal);
     assert.deepEqual(await copy('copy-gc'),gc);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

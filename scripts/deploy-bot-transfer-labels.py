@@ -56,6 +56,10 @@ def activate(stage):
         subprocess.run(['cp','-al',str(old),str(new)], check=True)
         for e in entries:
             dest = new / e['new'][7:]
+            if e['new'] == e['url']:
+                # CSS-only releases reuse the immutable runtime in the hard-linked tree.
+                assert digest(dest) == e['js']
+                continue
             assert not dest.exists()
             dest.write_bytes((stage / (e['key']+'.js')).read_bytes())
             dest.chmod(0o644)
