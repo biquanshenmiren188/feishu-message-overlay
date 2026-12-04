@@ -71,7 +71,7 @@ class Store:
                 self.cancel(profile['id'])
                 self.db.execute('UPDATE profiles SET enabled=1,revision=revision+1 WHERE id=?', (profile['id'],))
             self.db.execute("UPDATE events SET status='unknown',error='发送过程中服务重启，结果未知' WHERE status='sending'")
-            self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('funds-vault','funds-refill','funds-withdraw')")
+            self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('funds-vault','funds-refill','funds-withdraw','funds-withdraw-closed')")
             self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale')")
             self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id='tbtc-price' AND json_extract(payload,'$.target') IS NOT NULL")
             self.db.execute("UPDATE events SET status='cancelled',error='服务重启，取消尚未发送的消息' WHERE status='claimed'")

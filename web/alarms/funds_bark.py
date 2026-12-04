@@ -10,8 +10,9 @@ from urllib.request import urlopen
 import site_tasks
 
 URL = 'https://leida.shenmiren.work/radar/?panel=funds'
-LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现'}
-SWITCHES = ('funds-refill', 'funds-withdraw')
+LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现',
+          'funds-withdraw-closed': '火币 WBTC 关闭提现'}
+SWITCH_DEFAULTS = {'funds-refill': True, 'funds-withdraw': True, 'funds-withdraw-closed': False}
 PORTS = {'htx-wbtc': 19165}
 
 
@@ -32,10 +33,10 @@ def initialize(store):
 
 
 def enabled_at(store, profile, rule, at):
-    if rule not in SWITCHES:
+    if rule not in SWITCH_DEFAULTS:
         return True
     row = store.db.execute('SELECT enabled,changed FROM funds_switches WHERE profile=? AND rule=?', (profile,rule)).fetchone()
-    return not row or (bool(row['enabled']) and at >= row['changed'])
+    return SWITCH_DEFAULTS[rule] if row is None else bool(row['enabled']) and at >= row['changed']
 
 
 def delivery_mode(store, profile, rule):
@@ -113,17 +114,17 @@ def settings(store, value=None):
             store.db.execute('INSERT OR REPLACE INTO funds_modes VALUES (?,?,?)', (profile,rule,mode))
         elif isinstance(value, dict) and set(value) == {'rule','enabled'}:
             rule, enabled = value['rule'], value['enabled']
-            if rule not in SWITCHES or type(enabled) is not bool:
+            if rule not in SWITCH_DEFAULTS or type(enabled) is not bool:
                 raise ValueError('提醒开关无效')
             previous = store.db.execute('SELECT enabled FROM funds_switches WHERE profile=? AND rule=?', (profile,rule)).fetchone()
-            if enabled != (bool(previous[0]) if previous else True):
+            if enabled != (bool(previous[0]) if previous else SWITCH_DEFAULTS[rule]):
                 store.db.execute('INSERT OR REPLACE INTO funds_switches VALUES (?,?,?,?)', (profile, rule, enabled, time.time()))
                 if not enabled:
                     store.cancel(profile, rule, '已关闭此 Bark 提醒')
         elif value is not None:
             raise ValueError('未知的 WBTC 提醒设置')
         devices = store.db.execute('SELECT COUNT(*) FROM devices WHERE profile=?', (profile,)).fetchone()[0]
-        switches = dict.fromkeys(SWITCHES, True)
+        switches = SWITCH_DEFAULTS.copy()
         for rule, enabled in store.db.execute('SELECT rule,enabled FROM funds_switches WHERE profile=?', (profile,)):
             switches[rule] = bool(enabled)
         return {'devices': devices, 'switches': switches,
@@ -165,6 +166,8 @@ def observe(store, feature, frame, now):
             previous = advance('withdraw', checked, {'status': status})
             if previous and previous['status'] == 'prohibited' and status == 'allowed':
                 notify('funds-withdraw', '火币已恢复 WBTC 提现', 'HTX 官方接口显示 BTC 的 ERC-20 提现通道已开放。', checked)
+            elif previous and previous['status'] == 'allowed' and status == 'prohibited':
+                notify('funds-withdraw-closed', '火币已关闭 WBTC 提现', 'HTX 官方接口显示 BTC 的 ERC-20 提现通道已关闭。', checked)
         chain = frame.get('chain') or {}
         checked = chain.get('checked', 0) / 1000
         if frame.get('chainError') or not -5 <= now - checked <= 120 or not -5 <= now - chain.get('time', 0) <= 240 or chain['time'] < since:

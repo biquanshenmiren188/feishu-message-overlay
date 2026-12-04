@@ -55,18 +55,18 @@ class FundsTests(unittest.TestCase):
                 self.store.event(OWNER,rule,{'fundsTest':'funds-vault'},device,self.now)
             self.assertFalse(self.store.begin_send(self.store.claim()))
         self.assertNotIn('stusds-vault',funds.PORTS)
-        self.assertEqual(funds.settings(self.store)['switches'],dict.fromkeys(funds.SWITCHES,True))
+        self.assertEqual(funds.settings(self.store)['switches'],funds.SWITCH_DEFAULTS)
 
     def test_each_manual_test_is_distinct_and_owner_only(self):
         for rule in funds.LABELS:
             self.assertEqual(funds.settings(self.store, {'test':rule}), {'queued':2})
             with self.assertRaises(ValueError):
                 funds.settings(self.store, {'test':rule})
-        self.assertEqual(self.events('test'), [OWNER]*4)
+        self.assertEqual(self.events('test'), [OWNER]*(2*len(funds.LABELS)))
         self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM funds_samples').fetchone()[0], 0)
         with patch.object(server, 'build_opener') as make:
             make.return_value.open.return_value.__enter__.return_value.read.return_value = b'{"code":200}'
-            for _ in range(4):
+            for _ in range(2*len(funds.LABELS)):
                 event = self.store.claim()
                 event['secret'] = self.store.cipher.encrypt(b'synthetic-key').decode()
                 server.send_event(self.store,event)
@@ -180,6 +180,28 @@ class FundsTests(unittest.TestCase):
                     self.assertEqual(body['level'],'critical')
                     self.assertEqual(body['call'],'1')
 
+    def test_close_withdraw_only_on_confirmed_transition_after_opt_in(self):
+        rule = 'funds-withdraw-closed'
+        base = int(self.now) - 20
+        def sample(i, status, error=None):
+            funds.observe(self.store, 'htx-wbtc', {'channel': {'checked':(base+i)*1000,'withdraw':status},
+                                                   'channelError':error}, base+i)
+        self.assertFalse(funds.settings(self.store)['switches'][rule])
+        sample(1,'allowed')
+        sample(2,'prohibited')
+        with patch('funds_bark.time.time',return_value=base+3):
+            funds.settings(self.store,{'rule':rule,'enabled':True})
+        sample(4,'prohibited')
+        sample(5,'allowed')
+        sample(6,'prohibited','timeout')
+        sample(7,'unknown')
+        self.assertEqual(self.events(rule),[])
+        sample(8,'prohibited')
+        sample(9,'prohibited')
+        sample(5,'allowed')
+        self.assertEqual(self.events(rule),[OWNER]*2)
+        self.assertTrue(funds.settings(self.store)['switches']['funds-withdraw'])
+
     def test_disable_after_claim_and_reenable_without_replay(self):
         rule = 'funds-withdraw'
         base = int(self.now) - 20
@@ -190,7 +212,7 @@ class FundsTests(unittest.TestCase):
         event=self.store.claim()
         with patch('funds_bark.time.time', return_value=base+3):
             result=funds.settings(self.store, dict(rule=rule,enabled=False))
-        self.assertEqual(result['switches'], {rule:False,'funds-refill':True})
+        self.assertEqual(result['switches'], {rule:False,'funds-refill':True,'funds-withdraw-closed':False})
         self.assertFalse(self.store.begin_send(event))
         sample(4,'prohibited')
         sample(5,'allowed')
