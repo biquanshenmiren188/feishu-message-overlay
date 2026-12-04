@@ -9,7 +9,7 @@ export function createCardViews(board, tools) {
   const buttons = make('div','bp-views');
   buttons.setAttribute('role','group');
   buttons.setAttribute('aria-label','机会显示方式');
-  const fields = ['币种 / 策略','买入 / 卖出','收益与价差','各链充提'];
+  const fields = ['币种 / 策略','买入 / 卖出','收益与价差','各链充提（充 / 提）'];
   const head = make('div','bp-row-head');
   for (const field of [...fields, '操作']) head.append(make('span','',field));
   board.before(head);

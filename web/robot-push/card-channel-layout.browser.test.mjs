@@ -70,9 +70,10 @@ test('list retains the card fields, actionable copy formats and transfer control
   for(const width of [1440,768,390]){
     await page.setViewportSize({width,height:900});
     await page.getByRole('button',{name:'列表',exact:true}).click();
-    for(const item of await page.locator('.bp-name,.bp-level,.bp-window,.bp-leg h3,.bp-leg-stats strong,.bp-period,.bp-rate strong,.bp-metrics strong,.bp-transfer-table,.bp-period-warning').all())assert.ok(await item.isVisible(),await item.textContent());
+    for(const item of await page.locator('.bp-name,.bp-level,.bp-leg h3,.bp-leg-stats strong,.bp-period,.bp-rate strong,.bp-metrics strong,.bp-transfer-table,.bp-period-warning').all())assert.ok(await item.isVisible(),await item.textContent());
     assert.equal(await page.locator('.bp-metrics strong').count(),4);
     assert.equal(await page.locator('.bp-age').isVisible(),false);
+    assert.equal(await page.locator('.bp-window').isVisible(),false);
     assert.deepEqual(await copy('copy'),normal);
     assert.deepEqual(await copy('copy-gc'),gc);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -88,4 +89,27 @@ test('list retains the card fields, actionable copy formats and transfer control
       return rect.left>=row.left && rect.right<=row.right+1;
     });
   }));
+});
+
+test('long transfer matrices wrap every four chains and retain venue status in each group', {skip: !chromium}, async t => {
+  const page=await openBoard(t);
+  const chains=['ETH','BNB','Solana','Arbitrum One','Optimism','Base','Polygon','Avalanche','Linea'];
+  await page.evaluate(async chains=>{
+    const {cardNode}=await import('./basispulse-card.js');
+    const {createCardViews}=await import('./basispulse-views.js');
+    const board=document.querySelector('main');
+    createCardViews(board,document.querySelector('header'));
+    const rows=[{exchange:'gate',cells:chains.map(()=>['open','closed'])},{exchange:'bybit',noSpot:true}];
+    board.append(cardNode({data:{id:'test',asset:'APE',strategy:'SF',details:{legs:[]}}},{chains,rows}).card);
+  },chains);
+  const tables=page.locator('.bp-transfer-table:visible');
+  assert.equal(await tables.count(),1);
+  await page.getByRole('button',{name:'列表',exact:true}).click();
+  await page.locator('#basis-pane').evaluate(el=>{el.style.width='258px';});
+  assert.deepEqual(await tables.evaluateAll(t=>t.map(x=>x.tBodies[0].rows[1].cells[1].colSpan)),[4,4,1]);
+  assert.deepEqual(await tables.evaluateAll(t=>t.flatMap(x=>Array.from(x.tHead.rows[0].cells).slice(1).map(c=>c.textContent))),chains);
+  assert.ok(await page.locator('.bp-transfer').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.getByRole('button',{name:'卡片',exact:true}).click();
+  assert.equal(await tables.count(),1);
+  assert.equal(await tables.locator('thead th').count(),chains.length+1);
 });
