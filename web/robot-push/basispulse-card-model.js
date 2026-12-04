@@ -8,12 +8,19 @@ const networkAliases = new Map(Object.entries({
   BTC: ['BTC', 'Bitcoin', 'BTC-Bitcoin', 'BTC (SegWit)', 'SegWitBTC'],
   BASE: ['Base'],
   'Arbitrum One': ['Arbitrum One'], Optimism: ['Optimism', 'OP Mainnet'],
+  'Optimism (USDT0)': ['Optimism (USDT0)', 'OP Mainnet (USDT0)'],
+  'Monad (USDT0)': ['Monad (USDT0)'],
+  'zkSync Era': ['zkSync Era'],
   'Avalanche C-Chain': ['AVAXC', 'AVAX C-Chain', 'Avalanche C-Chain', 'CAVAX'],
   'Polygon PoS': ['Polygon PoS', 'Polygon', 'MATIC'], Aptos: ['APT', 'Aptos'],
   NEAR: ['NEAR', 'NEAR Protocol'], Tezos: ['XTZ', 'Tezos'],
   'Asset Hub Polkadot': ['Asset Hub Polkadot', 'Statemint'], Plasma: ['Plasma'],
   Kaia: ['Kaia'], Scroll: ['Scroll'], Sui: ['Sui']
 }).flatMap(([label, aliases]) => aliases.map(alias => [alias.toUpperCase().replace(/[ ()_-]/g,''), label])));
+const networkSpellings = new Map([
+  'STABLE', 'Robinhood', 'Starknet', 'Plume', 'Katana', 'Monad', 'Allora',
+  'Fogo', 'opBNB', 'Mantra', 'Frax', 'AstrEvm', 'ABCore', 'Nero'
+].map(label => [label.toUpperCase(), label]));
 const gateNetworks = new Map(Object.entries({
   TON:'TON memo', 'TON MEMO':'TON memo', 'THE OPEN NETWORK (TON MEMO)':'TON memo', GRAM:'GRAM', ARBEVM:'Arbitrum One', OPETH:'Optimism', BASEEVM:'BASE', DOTSM:'Asset Hub Polkadot',
   XPL:'Plasma', MON:'Monad', ZKSERA:'zkSync Era', WLD:'World Chain'
@@ -23,7 +30,7 @@ export function chainName(value, exchange='') {
   if (/^(?:BTC[ _-]*)?LIGHTNING(?:[ _-]*NETWORK)?$/i.test(name)) return null;
   if (exchange==='gate' && gateNetworks.has(name.toUpperCase())) return gateNetworks.get(name.toUpperCase());
   if ((exchange==='aster' || exchange==='binance') && name.toUpperCase()==='ARBITRUM') return 'Arbitrum One';
-  return networkAliases.get(name.toUpperCase().replace(/[ ()_-]/g,'')) ?? name;
+  return networkSpellings.get(name.toUpperCase()) ?? networkAliases.get(name.toUpperCase().replace(/[ ()_-]/g,'')) ?? name;
 }
 export function periodWarning(legs) {
   if(legs?.length!==2 || legs.some(l=>l.spot!==false || !Number.isFinite(l.hours) || l.hours<=0))return null;
