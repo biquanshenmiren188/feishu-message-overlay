@@ -17,6 +17,7 @@ export function createCardViews(board, tools) {
   const key = 'radar.bot.opportunityView';
   function select(view) {
     board.dataset.view = view;
+    tools.dataset.view = view;
     head.hidden = view !== 'list';
     for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.value === view));
   }

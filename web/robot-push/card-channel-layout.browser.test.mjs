@@ -77,4 +77,15 @@ test('list retains the card fields, actionable copy formats and transfer control
     assert.deepEqual(await copy('copy-gc'),gc);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
+  // Desktop split view can have a phone-width pane without a narrow viewport.
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator('#basis-pane').evaluate(pane=>{pane.style.width='320px';});
+  assert.equal(await page.locator('.bp-row-head').isVisible(),false);
+  assert.ok(await page.locator('.bp-card').evaluate(card=>{
+    const row=card.getBoundingClientRect();
+    return [...card.querySelectorAll('.bp-leg,.bp-metrics,.bp-card-foot button')].every(node=>{
+      const rect=node.getBoundingClientRect();
+      return rect.left>=row.left && rect.right<=row.right+1;
+    });
+  }));
 });

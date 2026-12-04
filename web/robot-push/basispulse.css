@@ -26,10 +26,10 @@
 .bp-views{display:inline-flex;align-items:center;border:1px solid #d7e1eb;border-radius:7px;background:#f2f5f9;padding:2px;gap:2px}
 html body #basis-pane .bp-views button{font:600 13px/22px system-ui,sans-serif;min-height:28px;color:#536476;background:transparent;border:0;border-radius:5px;padding:1px 10px;cursor:pointer}
 html body #basis-pane .bp-views button[aria-pressed=true]{color:#1264aa;background:#fff;box-shadow:0 1px 4px #22334426}
-#basis-pane{--list-columns:minmax(100px,.85fr) minmax(174px,1.45fr) minmax(150px,1.2fr) minmax(160px,2.2fr) minmax(90px,.75fr)}
+#basis-pane{container-name:opportunities;--list-columns:minmax(90px,.7fr) minmax(174px,1.75fr) minmax(145px,1.2fr) minmax(140px,1.7fr) minmax(104px,.75fr)}
 #basis-pane .bp-row-head,html body #basis-pane .bp-board[data-view=list]>.bp-card{
- display:grid!important;grid-template-columns:var(--list-columns)!important;column-gap:12px!important;align-items:center!important;
- padding:8px 10px!important;box-sizing:border-box
+ display:grid!important;grid-template-columns:var(--list-columns)!important;column-gap:8px!important;align-items:center!important;
+ padding:4px 8px!important;box-sizing:border-box
 }
 #basis-pane .bp-row-head{background:#f0f4f8;color:#506073;font-size:13px;border-block:1px solid #dce3ec}
 #basis-pane .bp-row-head[hidden]{display:none!important}
@@ -43,30 +43,61 @@ html body #basis-pane .bp-board[data-view=list] .bp-name{width:100%}
 html body #basis-pane .bp-board[data-view=list] .bp-age{display:none!important}
 html body #basis-pane .bp-board[data-view=list] .bp-level{margin:0!important}
 html body #basis-pane .bp-board[data-view=list] .bp-legs{
- grid-area:legs;display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:5px!important;padding:0!important;height:auto!important;min-height:0!important
+ grid-area:legs;align-self:center!important;display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:3px!important;padding:0!important;height:auto!important;min-height:0!important
 }
 html body #basis-pane .bp-board[data-view=list] .bp-leg{min-height:0!important;height:auto!important;padding:0!important;border:0!important}
 html body #basis-pane .bp-board[data-view=list] .bp-metrics{
- grid-area:metrics;grid-template-columns:repeat(2,minmax(0,1fr))!important;min-height:0!important;height:auto!important;margin:0!important
+ grid-area:metrics;align-self:center!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;min-height:0!important;height:auto!important;margin:0!important
 }
 html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{padding:3px 1px!important;min-height:0!important}
-html body #basis-pane .bp-board[data-view=list] .bp-transfer{grid-area:transfer;min-width:0;width:100%;max-width:100%;overflow-x:auto}
+html body #basis-pane .bp-board[data-view=list] .bp-transfer{grid-area:transfer;align-self:center!important;min-width:0;width:100%;max-width:100%;overflow-x:auto}
 html body #basis-pane .bp-board[data-view=list] .bp-transfer-table th{white-space:nowrap}
 html body #basis-pane .bp-board[data-view=list] .bp-card-foot{
- grid-area:actions;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;gap:4px!important;height:auto!important;
+ grid-area:actions;align-self:center!important;display:flex!important;flex-wrap:wrap!important;justify-content:flex-start!important;gap:4px!important;height:auto!important;
  margin:0!important;padding:0!important;border:0!important
 }
 html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){margin:0!important}
 html body #basis-pane .bp-board[data-view=list] .bp-period-warning{grid-column:1/-1;margin:4px 0 0!important}
 html body #basis-pane .bp-board[data-view=list] .bp-warning-space{display:none!important}
-@container(max-width:750px){
+
+/* Use the pane width for both the toolbar and the opportunity rows. */
+html body #basis-pane .bp-tools[data-view=list]{
+ display:flex!important;flex-flow:row wrap!important;align-items:center!important;gap:4px 10px!important
+}
+html body #basis-pane .bp-tools[data-view=list] h1,
+html body #basis-pane .bp-tools[data-view=list] .bp-policy{
+ width:auto!important;flex:0 1 auto!important;margin-block:0!important
+}
+html body #basis-pane .bp-tools[data-view=list] .bp-policy{margin-inline-start:auto!important}
+html body #basis-pane .bp-board[data-view=list] .bp-leg{
+ display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap!important;gap:0 7px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg-main,
+html body #basis-pane .bp-board[data-view=list] .bp-leg-stats{
+ display:flex!important;align-items:center!important;flex-flow:row wrap!important;gap:0 5px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-leg h3,
+html body #basis-pane .bp-board[data-view=list] .bp-rate{
+ margin:0!important;padding:0!important;align-items:center!important;min-height:0!important;height:auto!important;line-height:18px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-rate strong{font-size:13px!important;line-height:18px!important}
+html body #basis-pane .bp-board[data-view=list] .bp-leg-stats .bp-metric{
+ display:flex!important;flex-flow:row nowrap!important;align-items:baseline!important;gap:3px!important;margin:0!important;line-height:15px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{
+ justify-content:center!important;gap:0!important;padding:2px 1px!important
+}
+html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){
+ padding:2px 5px!important;min-height:24px!important;line-height:18px!important
+}
+@container opportunities (max-width:750px){
  #basis-pane .bp-row-head{display:none!important}
  html body #basis-pane .bp-board[data-view=list]>.bp-card{
-  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:"name actions" "legs metrics" "transfer transfer"!important;row-gap:7px!important
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;grid-template-areas:"name actions" "legs metrics" "transfer transfer"!important;row-gap:4px!important
  }
  html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-end!important}
 }
-@container(max-width:520px){
+@container opportunities (max-width:520px){
  html body #basis-pane .bp-board[data-view=list]>.bp-card{
   grid-template-areas:"name name" "legs legs" "metrics metrics" "transfer transfer" "actions actions"!important
  }
@@ -74,4 +105,17 @@ html body #basis-pane .bp-board[data-view=list] .bp-warning-space{display:none!i
  html body #basis-pane .bp-board[data-view=list] .bp-legs{grid-template-columns:repeat(2,minmax(0,1fr))!important}
  html body #basis-pane .bp-board[data-view=list] .bp-metrics{grid-template-columns:repeat(4,minmax(0,1fr))!important}
  html body #basis-pane .bp-board[data-view=list] .bp-card-foot{justify-content:flex-start!important}
+}
+
+@container opportunities (max-width:520px){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-head{align-items:center!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-live{order:0!important;width:auto!important}
+ html body #basis-pane .bp-tools[data-view=list] .bp-policy{flex-wrap:wrap!important;margin-inline-start:0!important}
+}
+@media(pointer:coarse){
+ html body #basis-pane .bp-board[data-view=list] .bp-card-foot :is(button,a){min-width:44px!important;min-height:44px!important}
+}
+@container opportunities (max-width:340px){
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+ html body #basis-pane .bp-board[data-view=list] .bp-metrics .bp-metric{flex-direction:row!important;gap:4px!important;flex-wrap:wrap!important}
 }
