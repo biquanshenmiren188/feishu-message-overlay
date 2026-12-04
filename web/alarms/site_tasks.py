@@ -8,7 +8,8 @@ SOURCES = {'tbtc-price': ('alarm-price',), 'tbtc-large-sale': ('alarm-sale',),
            'tbtc-backed-mint': ('alarm-mint',)}
 
 
-FUNDS = {'funds-vault': 'stusds-vault', 'funds-refill': 'htx-wbtc', 'funds-withdraw': 'htx-wbtc'}
+FUNDS = {'funds-vault': 'stusds-vault', 'funds-refill': 'htx-wbtc', 'funds-withdraw': 'htx-wbtc',
+         'funds-withdraw-closed': 'htx-wbtc'}
 
 def since(rule):
     start = 0.0
