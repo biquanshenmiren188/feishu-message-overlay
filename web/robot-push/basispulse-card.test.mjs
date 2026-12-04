@@ -193,3 +193,24 @@ test('Bitcoin aliases use the normal per-direction conflict rule and Lightning i
    assert.deepEqual(m.rows[0].cells,[['open','unknown']]);
  }
 });
+
+test('Bybit STABLE and Bitget Stable share a column with independent transfer states',()=>{
+ const legs=['bybit','bitget'].map(exchange=>({exchange,symbol:'STABLEUSDT',spot:true}));
+ const wallets=legs.map(({exchange},i)=>({
+   key:exchange+':STABLE',checkedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString(),
+   refreshFailed:false,text:'【官方｜'+exchange+'】：'+(i?'充关/提开 Stable':'充开/提关 STABLE')
+ }));
+ const result=radarMatrix(legs,()=>null,now,wallets);
+ assert.deepEqual(result.chains,['STABLE']);
+ assert.deepEqual(result.rows.map(row=>row.cells),[[['open','closed']],[['closed','open']]]);
+});
+
+test('exchange network spellings align without mixing native and bridged token routes',()=>{
+ const venues=[
+   ['STARKNET','ZKSYNCERA','zkSync Lite','OP Mainnet','OP Mainnet(USDT0)','OP Mainnet(bridged)','MONAD','MONAD(USDT0)','OPBNB','BSC'],
+   ['Starknet','zkSyncEra','zkSync Lite','Optimism','Optimism (USDT0)','OP Mainnet(bridged)','Monad','Monad (USDT0)','opBNB','BEP20']
+ ];
+ const m=matrix(venues.map((names,i)=>data(names.map(chain=>({chain,deposit:i?'暂停':'可用',withdraw:i?'可用':'暂停'})),{exchange:i?'binance':'gate'})));
+ assert.deepEqual(m.chains,['Starknet','zkSync Era','zkSync Lite','Optimism','Optimism (USDT0)','OP Mainnet(bridged)','Monad','Monad (USDT0)','opBNB','BNB']);
+ assert.deepEqual(m.rows.map(row=>row.cells),venues.map((names,i)=>names.map(()=>i?['closed','open']:['open','closed'])));
+});

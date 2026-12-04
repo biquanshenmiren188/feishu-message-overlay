@@ -13,7 +13,7 @@ const headingLink=el('a','bp-heading-link','卡片推送'); headingLink.href='ht
 const board=el('section','bp-board'); board.setAttribute('aria-label','BasisPulse 机会列表');
 const empty=el('p','bp-empty','正在读取机会…');
 main.append(tools,board,empty);
-const decorateView=createCardViews(board,tools);
+createCardViews(board,tools);
 const model=new Opportunities(), nodes=new Map(); let envelope=null, failed=false;
 // Commit ordinary card value changes together; connection recovery is immediate.
 // Transfer evidence comes with the push; do not start per-coin API polling.
@@ -43,11 +43,11 @@ function renderCards(deferStructure) {
     const matrixStamp=JSON.stringify(matrix);
     if(!deferStructure && (!node || node.matrixStamp!==matrixStamp || commitValues&&node.stamp!==JSON.stringify([c.data,matrix]))) {
       const focus=node?.card.contains(document.activeElement)?document.activeElement.dataset.action:null;
-      const next=cardNode(c,matrix); next.card.dataset.pair=c.data.pair||''; cardPolicy.decorate(next.card,c.data); decorateView(next,node); if(node)node.card.replaceWith(next.card); node=next;node.matrixStamp=matrixStamp; nodes.set(id,node);
+      const next=cardNode(c,matrix); next.card.dataset.pair=c.data.pair||''; cardPolicy.decorate(next.card,c.data); if(node)node.card.replaceWith(next.card); node=next;node.matrixStamp=matrixStamp; nodes.set(id,node);
       if(focus)node.card.querySelector(`[data-action="${focus}"]`)?.focus({preventScroll:true});
     }
     if(!node)continue;
-    node.card.classList.toggle('bp-expired',!live); node.card.dataset.state=state; const ageText=live?`ACTIVE ${duration(c.data.enteredAt,now)}`:state==='expired'?'已失效':state==='pending'?'待确认':'待恢复';if(!deferStructure&&node.age.textContent!==ageText){node.age.textContent=ageText;node.listAge.textContent=ageText;}
+    node.card.classList.toggle('bp-expired',!live); node.card.dataset.state=state; const ageText=live?`ACTIVE ${duration(c.data.enteredAt,now)}`:state==='expired'?'已失效':state==='pending'?'待确认':'待恢复';if(!deferStructure&&node.age.textContent!==ageText){node.age.textContent=ageText;}
     const desired=board.children[shown-1]; if(!deferStructure && desired!==node.card)board.insertBefore(node.card,desired || null);
   }
   for(const [id,node]of nodes)if(!keep.has(id)){
