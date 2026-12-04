@@ -1,0 +1,228 @@
+"""Owner-only Bark alerts derived from the WBTC loopback collector."""
+import json
+import os
+import re
+import time
+import secrets
+from datetime import datetime, timedelta, timezone
+from urllib.request import urlopen
+
+import site_tasks
+
+URL = 'https://leida.shenmiren.work/radar/?panel=funds'
+LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现'}
+SWITCHES = ('funds-refill', 'funds-withdraw')
+PORTS = {'htx-wbtc': 19165}
+
+
+def owner():
+    profile = os.environ.get('RADAR_FUNDS_PROFILE', '')
+    return profile if re.fullmatch(r'(?:legacy|[0-9a-f]{32})', profile) else None
+
+
+def initialize(store):
+    with store.lock, store.db:
+        store.db.execute("""UPDATE events SET status='cancelled',error='stUSDS 已停用'
+            WHERE status IN ('queued','claimed','retry') AND
+            (rule_id='funds-vault' OR (rule_id='test' AND json_extract(payload,'$.fundsTest')='funds-vault'))""")
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_modes (profile TEXT, rule TEXT, mode TEXT NOT NULL, PRIMARY KEY(profile,rule))')
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_refill_limits (profile TEXT PRIMARY KEY, units INTEGER NOT NULL)')
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_switches (profile TEXT, rule TEXT, enabled INTEGER NOT NULL, changed REAL NOT NULL, PRIMARY KEY(profile,rule))')
+        store.db.execute('CREATE TABLE IF NOT EXISTS funds_samples (profile TEXT, source TEXT, state TEXT NOT NULL, PRIMARY KEY(profile,source))')
+
+
+def enabled_at(store, profile, rule, at):
+    if rule not in SWITCHES:
+        return True
+    row = store.db.execute('SELECT enabled,changed FROM funds_switches WHERE profile=? AND rule=?', (profile,rule)).fetchone()
+    return not row or (bool(row['enabled']) and at >= row['changed'])
+
+
+def delivery_mode(store, profile, rule):
+    with store.lock:
+        row = store.db.execute('SELECT mode FROM funds_modes WHERE profile=? AND rule=?', (profile,rule)).fetchone()
+    configured = row[0] if row else site_tasks.bark_mode(rule)
+    return 'critical' if configured == 'critical' else 'active'
+
+
+def refill_limit(store, profile):
+    row = store.db.execute('SELECT units FROM funds_refill_limits WHERE profile=?', (profile,)).fetchone()
+    return row[0] if row else 0
+
+
+def parse_wbtc(text):
+    if not isinstance(text, str) or not re.fullmatch(r'[0-9]{1,8}(?:[.][0-9]{1,8})?', text):
+        raise ValueError('请输入非负 WBTC 数量，最多 8 位小数')
+    whole, _, fraction = text.partition('.')
+    return int(whole) * 10**8 + int(fraction.ljust(8, '0'))
+
+
+def format_wbtc(units):
+    return f'{units // 10**8}.{units % 10**8:08d}'.rstrip('0').rstrip('.')
+
+
+def refill_still_qualifies(store, profile, payload):
+    minimum = refill_limit(store, profile)
+    if not minimum:
+        return True
+    if 'refillUnits' in payload:
+        return payload['refillUnits'] >= minimum
+    # Older queued alerts carry the exact amount as the first word in the body.
+    try:
+        return parse_wbtc(payload['body'].split(' ',1)[0]) >= minimum
+    except (KeyError, ValueError):
+        return False
+
+
+def test_notice(store, profile, rule):
+    if not isinstance(rule,str) or rule not in LABELS:
+        raise ValueError('未知的提醒类型')
+    devices = store.db.execute('SELECT * FROM devices WHERE profile=?', (profile,)).fetchall()
+    if not devices:
+        raise ValueError('请先绑定 Bark 设备')
+    now = time.time()
+    recent = store.db.execute("""SELECT 1 FROM events WHERE profile=? AND rule_id='test' AND at>?
+        AND json_extract(payload,'$.fundsTest')=? LIMIT 1""", (profile, now-60, rule)).fetchone()
+    if recent:
+        raise ValueError('同一项提醒每分钟可测试一次')
+    message = '这是手动测试消息。'
+    if rule == 'funds-refill':
+        amount = format_wbtc(refill_limit(store,profile) or 10**8)
+        message = f'模拟单笔补币 {amount} WBTC。'
+    payload = dict(title='测试 · ' + LABELS[rule], body=message, group='资金监控测试',
+                   level='active', url=URL, roundId=secrets.token_hex(16), fundsTest=rule, testMode=delivery_mode(store,profile,rule))
+    for device in devices:
+        store.event(profile, 'test', payload, device, now)
+    return {'queued': len(devices)}
+
+
+def settings(store, value=None):
+    profile = owner()
+    if not profile:
+        raise RuntimeError('未配置监控接收人')
+    with store.lock, store.db:
+        if isinstance(value, dict) and set(value) == {'test'}:
+            return test_notice(store, profile, value['test'])
+        if isinstance(value, dict) and set(value) == {'minRefillWbtc'}:
+            minimum = parse_wbtc(value['minRefillWbtc'])
+            store.db.execute('INSERT OR REPLACE INTO funds_refill_limits VALUES (?,?)', (profile,minimum))
+        elif isinstance(value, dict) and set(value) == {'rule','mode'}:
+            rule, mode = value['rule'], value['mode']
+            if not isinstance(rule,str) or rule not in LABELS or mode not in ('active','critical'):
+                raise ValueError('请选择普通推送或持续强提醒')
+            store.db.execute('INSERT OR REPLACE INTO funds_modes VALUES (?,?,?)', (profile,rule,mode))
+        elif isinstance(value, dict) and set(value) == {'rule','enabled'}:
+            rule, enabled = value['rule'], value['enabled']
+            if rule not in SWITCHES or type(enabled) is not bool:
+                raise ValueError('提醒开关无效')
+            previous = store.db.execute('SELECT enabled FROM funds_switches WHERE profile=? AND rule=?', (profile,rule)).fetchone()
+            if enabled != (bool(previous[0]) if previous else True):
+                store.db.execute('INSERT OR REPLACE INTO funds_switches VALUES (?,?,?,?)', (profile, rule, enabled, time.time()))
+                if not enabled:
+                    store.cancel(profile, rule, '已关闭此 Bark 提醒')
+        elif value is not None:
+            raise ValueError('未知的 WBTC 提醒设置')
+        devices = store.db.execute('SELECT COUNT(*) FROM devices WHERE profile=?', (profile,)).fetchone()[0]
+        switches = dict.fromkeys(SWITCHES, True)
+        for rule, enabled in store.db.execute('SELECT rule,enabled FROM funds_switches WHERE profile=?', (profile,)):
+            switches[rule] = bool(enabled)
+        return {'devices': devices, 'switches': switches,
+                'minRefillWbtc': format_wbtc(refill_limit(store,profile)),
+                'modes': {rule:delivery_mode(store,profile,rule) for rule in LABELS}}
+
+
+def observe(store, feature, frame, now):
+    profile = owner()
+    if feature not in PORTS:
+        return
+    since = site_tasks.enabled_since(feature)
+    if not profile or now < since:
+        return
+    with store.lock, store.db:
+        def advance(source, stamp, state):
+            row = store.db.execute('SELECT state FROM funds_samples WHERE profile=? AND source=?', (profile, source)).fetchone()
+            previous = json.loads(row[0]) if row else {}
+            if previous.get('since') != since:
+                previous = {}
+            if stamp <= previous.get('stamp', 0):
+                return None
+            state.update(stamp=stamp, since=since)
+            store.db.execute('INSERT OR REPLACE INTO funds_samples VALUES (?,?,?)', (profile, source, json.dumps(state)))
+            return previous
+
+        def notify(rule, title, body, observed_at, **details):
+            if not enabled_at(store, profile, rule, observed_at):
+                return
+            devices = store.db.execute('SELECT * FROM devices WHERE profile=?', (profile,)).fetchall()
+            payload = dict(title=title, body=body, level='active', group='资金监控', url=URL, **details)
+            for device in devices or [None]:
+                store.event(profile, rule, payload, device, now)
+
+        channel = frame.get('channel') or {}
+        checked = channel.get('checked', 0) / 1000
+        status = channel.get('withdraw')
+        if not frame.get('channelError') and -5 <= now - checked <= 120 and checked >= since and status in ('prohibited', 'allowed'):
+            previous = advance('withdraw', checked, {'status': status})
+            if previous and previous['status'] == 'prohibited' and status == 'allowed':
+                notify('funds-withdraw', '火币已恢复 WBTC 提现', 'HTX 官方接口显示 BTC 的 ERC-20 提现通道已开放。', checked)
+        chain = frame.get('chain') or {}
+        checked = chain.get('checked', 0) / 1000
+        if frame.get('chainError') or not -5 <= now - checked <= 120 or not -5 <= now - chain.get('time', 0) <= 240 or chain['time'] < since:
+            return
+        def refill_events(events, previous, title, destination, *, journal=False):
+            if not previous:
+                return
+            seen = set()
+            for event in reversed(events):
+                tx = event['tx'].lower()
+                key = (tx, event['index']) if journal else tx
+                if previous['time'] < event['time'] <= chain['time'] and re.fullmatch(r'0x[0-9a-f]{64}', tx) and key not in seen:
+                    seen.add(key)
+                    units = int(event['units'])
+                    if units > 0 and units >= refill_limit(store,profile):
+                        amount = format_wbtc(units)
+                        clock = datetime.fromtimestamp(event['time'], timezone(timedelta(hours=8))).strftime('%m/%d %H:%M:%S')
+                        route = destination
+                        heading = title
+                        if journal:
+                            heading = {'distribution':'火币分发转出','return':'火币内部回流','internal':'火币内部调拨'}[event['kind']]
+                            route = ' → '.join(event[k][:6]+'…'+event[k][-4:] for k in ('from','to'))
+                        notify('funds-refill', f'{heading} {amount} WBTC', f'{amount} WBTC · {route} · 北京时间 {clock} · 交易 {tx}', event['time'], refillUnits=units)
+
+        previous = advance('refill', chain['block'], {'time': chain['time']})
+        refill_events(chain['events'], previous, '火币中转补币', '中转地址 0x663d…5826')
+        for source, title, destination in (
+            ('upstream', '火币上游到账', '上游资金钱包 0x2906…715a'),
+            ('allocation', '火币上游已拨款', '上游 0x2906…715a → 拨款地址 0x8fca…90b8'),
+        ):
+            events = chain.get(source + 'Events')
+            if not isinstance(events, list):
+                continue
+            cursor = advance(source, chain['block'], {'time': chain['time']})
+            if cursor is not None:
+                refill_events(events, cursor or previous, title, destination)
+
+        journal = chain.get('journal')
+        if isinstance(journal, list):
+            cursor = advance('wbtc-flow-journal', chain['block'], {'time': chain['time']})
+            extra = [e for e in journal if e.get('kind') in ('return','internal','distribution')]
+            refill_events(extra, cursor, '', '', journal=True)
+
+
+def watch(store):
+    if not owner():
+        return
+    due = dict.fromkeys(PORTS, 0)
+    while True:
+        for feature, port in PORTS.items():
+            now = time.time()
+            if now < due[feature] or now < site_tasks.enabled_since(feature):
+                continue
+            due[feature] = now + 5
+            try:
+                with urlopen(f'http://127.0.0.1:{port}/status', timeout=1) as response:
+                    frame = json.load(response)
+                observe(store, feature, frame, time.time())
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        time.sleep(1)
