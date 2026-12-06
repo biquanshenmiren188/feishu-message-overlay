@@ -390,6 +390,22 @@ class PriceAlertTests(unittest.TestCase):
         alerts.SNAPSHOT.unlink()
         self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
 
+    def test_usd_and_weth_policy_has_same_confirmed_receipt_as_previous_policies(self):
+        now=time.time()
+        quote=dict(rawOut='1003000000000000001',venue='Curve',at=now,validUntil=now+12)
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,confirmed=quote)
+        receipt=dict(rawOut=quote['rawOut'],venue=quote['venue'],at=now,quoteMode='best_verified')
+        expected=(Decimal('1.003000000000000001'),'Curve',now,'best_verified')
+        for policy in ('prefilter-usdt-usdc-wbtc-best-v4','prefilter-usd-symbol-multihop-v5',
+                       'prefilter-usd-weth-multihop-v6'):
+            with self.subTest(policy=policy):
+                book=dict(time=now,routePolicy=policy,quotes=[row])
+                alerts.SNAPSHOT.write_text(json.dumps(book))
+                self.assertEqual(alerts.sample(now),expected)
+                self.assertEqual(alerts.page_quote_mode(receipt,now),'best_verified')
+                self.assertIsNone(alerts.page_quote_mode(dict(receipt,quoteMode=None),now))
+                self.assertIsNone(alerts.page_quote_mode(dict(receipt,rawOut='1003000000000000000'),now))
+
     def test_channels_preserve_target_and_cancel_only_bark(self):
         def update(page,bark):
             return alerts.configure(self.store,'alice',dict(target='1.0026',pageEnabled=page,

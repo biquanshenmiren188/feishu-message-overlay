@@ -21,7 +21,8 @@ SALE_RULE = 'tbtc-large-sale'
 SELLERS = SNAPSHOT.with_name('sellers.json')
 DEPOSITS = SNAPSHOT.with_name('deposits.json')
 SUPPLY = SNAPSHOT.with_name('supply.json')
-BEST_POLICIES = ('prefilter-usdt-usdc-wbtc-best-v4', 'prefilter-usd-symbol-multihop-v5')
+BEST_POLICIES = ('prefilter-usdt-usdc-wbtc-best-v4', 'prefilter-usd-symbol-multihop-v5',
+                 'prefilter-usd-weth-multihop-v6')
 SECOND_POLICIES = (None,'exclude-usdt-usdc-v1','prefilter-usdt-usdc-v2','prefilter-usdt-usdc-wbtc-check-v3')
 BEST_MODE = 'best_verified'
 PRICE_LABELS = {'second': '次优报价', BEST_MODE: '最优价经 WBTC 路线复核'}
