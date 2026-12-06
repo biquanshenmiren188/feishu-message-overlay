@@ -25,6 +25,7 @@ class PriceAlertTests(unittest.TestCase):
         history_patch.start()
         self.addCleanup(history_patch.stop)
         self.enterContext(patch.object(alerts,'SNAPSHOT',Path(temp.name)/'quotes.json'))
+        alerts.SNAPSHOT.write_text(json.dumps({'routePolicy':'prefilter-usdt-usdc-v2','quotes':[{'venueCount':2}]}))
         self.store=Store(temp.name)
         self.addCleanup(self.store.db.close)
         alerts.initialize(self.store)
@@ -329,9 +330,9 @@ class PriceAlertTests(unittest.TestCase):
         stamp=time.time()
         raw='1003000000000000000'
         verified=dict(rawOut=raw,at=stamp,validUntil=stamp+12,venue='Uniswap V3 via WBTC')
-        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,
                  confirmed=verified,second=dict(verified,rawOut='1100000000000000000'))
-        book=dict(time=stamp,routePolicy=alerts.BEST_POLICY,quotes=[row])
+        book=dict(time=stamp,routePolicy=alerts.BEST_POLICIES[0],quotes=[row])
         alerts.SNAPSHOT.write_text(json.dumps(book))
         self.assertEqual(alerts.sample(stamp+1),(Decimal('1.003'),verified['venue'],stamp,'best_verified'))
         row['alertSample']=False
@@ -355,7 +356,7 @@ class PriceAlertTests(unittest.TestCase):
             self.assertFalse(alerts.record_page(self.store,'alice',dict(page,rawOut=str(int(raw)+1)))['allowed'])
             self.assertTrue(alerts.record_page(self.store,'alice',page)['allowed'])
             del page['quoteMode']
-            self.assertTrue(alerts.record_page(self.store,'alice',page)['allowed'])
+            self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
             items=alerts.history(self.store,'alice',{})['items']
             self.assertEqual(len(items),2)
             self.assertTrue(all('最优价经 WBTC 路线复核' in item['title'] for item in items))
@@ -364,17 +365,30 @@ class PriceAlertTests(unittest.TestCase):
 
     def test_best_snapshot_with_nonqualifying_public_quote_has_no_page_or_bark_receipt(self):
         now=time.time()
-        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,confirmed=None,
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,confirmed=None,
                  second=dict(venue='Curve',at=now,rawOut='1004000000000000000',validUntil=now+12))
-        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICY,quotes=[row])))
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICIES[1],quotes=[row])))
         alerts.tick_prices(self.store)
         self.assertIsNone(self.store.claim())
         page=dict(at=now,rawOut=row['second']['rawOut'],target='1.0026',venue='Curve')
         self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
         row['confirmed']=dict(row['second'],rawOut='1003000000000000000')
-        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICY,quotes=[row])))
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICIES[1],quotes=[row])))
         self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
-        self.assertTrue(alerts.record_page(self.store,'alice',dict(page,rawOut=row['confirmed']['rawOut']))['allowed'])
+        correct=dict(page,rawOut=row['confirmed']['rawOut'],quoteMode='best_verified')
+        self.assertFalse(alerts.record_page(self.store,'alice',dict(correct,quoteMode='second'))['allowed'])
+        self.assertTrue(alerts.record_page(self.store,'alice',correct)['allowed'])
+        for policy in alerts.BEST_POLICIES:
+            for override in ({'alertSample':False},{'alertSample':None},{'confirmed':None},{'venueCount':0}):
+                book=dict(time=now,routePolicy=policy,quotes=[dict(row,**override)])
+                alerts.SNAPSHOT.write_text(json.dumps(book))
+                self.assertIsNone(alerts.sample(now))
+                self.assertFalse(alerts.record_page(self.store,'alice',correct)['allowed'])
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy='unknown-future-policy',quotes=[row])))
+        self.assertIsNone(alerts.sample(now))
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+        alerts.SNAPSHOT.unlink()
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
 
     def test_channels_preserve_target_and_cancel_only_bark(self):
         def update(page,bark):

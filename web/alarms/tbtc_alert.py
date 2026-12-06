@@ -21,7 +21,8 @@ SALE_RULE = 'tbtc-large-sale'
 SELLERS = SNAPSHOT.with_name('sellers.json')
 DEPOSITS = SNAPSHOT.with_name('deposits.json')
 SUPPLY = SNAPSHOT.with_name('supply.json')
-BEST_POLICY = 'prefilter-usdt-usdc-wbtc-best-v4'
+BEST_POLICIES = ('prefilter-usdt-usdc-wbtc-best-v4', 'prefilter-usd-symbol-multihop-v5')
+SECOND_POLICIES = (None,'exclude-usdt-usdc-v1','prefilter-usdt-usdc-v2','prefilter-usdt-usdc-wbtc-check-v3')
 BEST_MODE = 'best_verified'
 PRICE_LABELS = {'second': '次优报价', BEST_MODE: '最优价经 WBTC 路线复核'}
 
@@ -87,8 +88,12 @@ def sample(now, book=None):
         if book is None:
             book = json.loads(SNAPSHOT.read_bytes())
         row = next(r for r in book['quotes'] if r['currency']=='cbBTC' and r['size']==1 and not r['reverse'])
-        best = book.get('routePolicy') == BEST_POLICY
-        if row.get('venueCount',2)<(1 if best else 2) or row.get('alertSample') is False:
+        policy = book.get('routePolicy')
+        best = policy in BEST_POLICIES
+        if best:
+            if row.get('alertSample') is not True or row.get('venueCount',0)<1:
+                return None
+        elif policy not in SECOND_POLICIES or row.get('venueCount',2)<2 or row.get('alertSample') is False:
             return None
         quote = row['confirmed' if best else 'second']
         at, raw = quote['at'], int(quote['rawOut'])
@@ -122,12 +127,14 @@ def page_quote_mode(data,now):
         return None
     try:
         book=json.loads(SNAPSHOT.read_bytes())
-    except FileNotFoundError:
-        book={}
     except (OSError,ValueError):
         return None
-    if requested!=BEST_MODE and book.get('routePolicy')!=BEST_POLICY:
-        return 'second'
+    if not isinstance(book,dict) or not book.get('quotes'):
+        return None
+    if book.get('routePolicy') in SECOND_POLICIES:
+        return 'second' if requested!=BEST_MODE else None
+    if book.get('routePolicy') not in BEST_POLICIES or requested!=BEST_MODE:
+        return None
     at=data['at']
     if not 0<=now-at<12:
         return None
