@@ -111,6 +111,22 @@ def reasons(row,a):
                 result.append(ex+' '+side_name+' OI 低于 '+str(limit)+' 万 USDT')
     return list(dict.fromkeys(result))
 
+def oi_contract_key(row, side, exchange):
+    contract = row.get('oiContracts', {}).get(side)
+    if contract is None or exchange == 'hyperliquid':
+        # Older rows omit symbols. Hyperliquid verifies the native identity below.
+        return exchange + ':' + row['coin'] + 'USDT'
+    if not isinstance(contract, str):
+        return None
+    symbol = contract.strip().upper()
+    if exchange == 'okx' and symbol.endswith('-USDT-SWAP'):
+        symbol = symbol.removesuffix('-SWAP')
+    match = re.fullmatch(r'([^\W_]+)[/_-]?USDT', symbol)
+    if match:
+        return exchange + ':' + match[1] + 'USDT'
+    return None
+
+
 class OISnapshot:
     """Read the site's existing normalized OI cache, never a different venue's OI.
 
@@ -145,15 +161,18 @@ class OISnapshot:
         sources=self.read_sources(needed,now,{ex:10 if ex=='hyperliquid' else 30 for ex in needed},lambda ex:self._read(ex,now)[1])
         # Dormant consumers retain only requested symbols, not another complete
         # historical generation of every venue's thousands of contracts.
-        keys={row['coin']+'USDT' for row in rows}
-        self.cache={ex:{ex+':'+key:values[ex+':'+key] for key in keys if ex+':'+key in values} for ex,values in sources.items()}
+        self.cache={ex:{} for ex in needed}
         self.at={ex:now for ex in needed}
         for row in rows:
             row['oiCheckedAt']=now
             row['oi']={}
             for side,ex,market in legs(row):
                 if market!='perp' or ex not in needed:continue
-                value=self.cache.get(ex,{}).get(ex+':'+row['coin']+'USDT',{})
+                key = oi_contract_key(row, side, ex)
+                values = sources.get(ex, {})
+                value = values.get(key, {})
+                if key in values:
+                    self.cache[ex][key] = value
                 if ex=='hyperliquid' and 'oiContracts' in row:
                     contract=row['oiContracts'].get(side)
                     # Cards have native leg symbols. A namespace or k-prefix
