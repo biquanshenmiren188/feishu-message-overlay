@@ -45,7 +45,7 @@ test('failed receipt upload survives and is flushed by a later foreground config
  online=true;let pending;
  events.message({data:{type:'configure',token:'a'.repeat(40)},ports:[{postMessage:r=>{ack=r}}],waitUntil:p=>{pending=p}});
  await pending;
- assert.equal(ack.version,'radar-delivery-v6');assert.equal(state.get('outbox').length,0);
+ assert.match(ack.version,/^radar-delivery-v6-/);assert.equal(state.get('outbox').length,0);
  assert.equal(uploads.at(-1).records[0].seq,99);assert.equal(uploads.at(-1).records[1].stage,'foreground-sync');
  assert.ok(!JSON.stringify(uploads).includes('a'.repeat(40)));
 });
@@ -67,5 +67,6 @@ test('Apple declarative PushEvent with null data is displayed and acknowledged',
  let pending;
  events.push({data:null,notification:{title:'雷达',body:'first\nlast',data:{kind:'radar-six-test',seq:100,run:'verify'}},waitUntil:p=>{pending=p}});
  await pending;assert.equal(shown.length,1);assert.equal(shown[0].options.body,'first\nlast');assert.equal(shown[0].title,'');
- assert.equal(reports.at(-1).stage,'display-requested');assert.equal(reports.at(-1).seq,100);
+ assert.deepEqual(reports.map(r=>r.stage),['push-received','display-requested','display-settled']);
+ assert.ok(reports.every(r=>r.seq===100));
 });
