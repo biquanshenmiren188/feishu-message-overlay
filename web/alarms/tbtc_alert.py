@@ -26,7 +26,9 @@ BEST_POLICIES = ('prefilter-usdt-usdc-wbtc-best-v4', 'prefilter-usd-symbol-multi
                  'prefilter-usd-weth-multihop-v6')
 SECOND_POLICIES = (None,'exclude-usdt-usdc-v1','prefilter-usdt-usdc-v2','prefilter-usdt-usdc-wbtc-check-v3')
 BEST_MODE = 'best_verified'
-PRICE_LABELS = {'second': '次优报价', BEST_MODE: '最优价经 WBTC 路线复核'}
+DISTINCT_ROUTES = 'distinct-clean-pools-v1'
+MARKET_SOURCES = frozenset(('kyber','sushi','curve','clean_split'))
+PRICE_LABELS = {'second': '次优报价', BEST_MODE: '两条路线报价'}
 
 
 def filter_version():
@@ -124,6 +126,17 @@ def sample(now, book=None, version=None):
             return None
         quote = row['confirmed' if best else 'second']
         at, raw = quote['at'], int(quote['rawOut'])
+        if best and book.get('confirmationPolicy') is not None:
+            leaders = row.get('leaders')
+            if (book['confirmationPolicy'] != DISTINCT_ROUTES or row['venueCount'] < 2
+                    or not isinstance(leaders,list) or len(leaders) != 2 or len(set(leaders)) != 2
+                    or not set(leaders) <= MARKET_SOURCES or quote.get('route') != leaders[1]):
+                return None
+            first, second = (row[name] for name in leaders)
+            if (not first['venue'] or first['venue'] == second['venue'] or second['venue'] != quote['venue']
+                    or min(int(first['rawOut']),int(second['rawOut'])) != raw or int(second['rawOut']) != raw
+                    or min(first['at'],second['at']) != at):
+                return None
         if at < changed or (revision and (not best or quote.get('filterRevision') != revision
                                          or row.get('filterRevision') != revision)):
             return None
@@ -225,7 +238,7 @@ def history(store,profile,query):
     ), alerts AS (
         SELECT at,rule_id,title,body,ref,json_group_array(status) statuses,json_group_array(id) ids FROM deliveries
         GROUP BY at,rule_id,title,body,ref
-        UNION ALL SELECT at,'page',CASE WHEN mode='best_verified' THEN '页面最优价经 WBTC 路线复核达标 · '
+        UNION ALL SELECT at,'page',CASE WHEN mode='best_verified' THEN '页面两条路线报价达标 · '
             ELSE '页面报价达标 · ' END||venue,'1 cbBTC ≈ '||price||' tBTC · 目标 '||target,'','[]','[]'
         FROM tbtc_page_history LEFT JOIN tbtc_page_quote_modes USING(profile,at,venue,target)
         WHERE profile=? AND at BETWEEN ? AND ?

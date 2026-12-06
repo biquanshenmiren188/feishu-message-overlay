@@ -360,7 +360,7 @@ class PriceAlertTests(unittest.TestCase):
             self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
             items=alerts.history(self.store,'alice',{})['items']
             self.assertEqual(len(items),2)
-            self.assertTrue(all('最优价经 WBTC 路线复核' in item['title'] for item in items))
+            self.assertTrue(all('两条路线报价' in item['title'] for item in items))
         with patch('time.time',return_value=stamp+13):
             self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
 
@@ -390,6 +390,23 @@ class PriceAlertTests(unittest.TestCase):
         self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
         alerts.SNAPSHOT.unlink()
         self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+
+    def test_dual_route_snapshot_uses_two_markets_and_the_lower_amount(self):
+        now=time.time()
+        low=dict(venue='Curve',at=now,rawOut='1003000000000000000')
+        high=dict(venue='KyberSwap',at=now-.1,rawOut='1004000000000000000')
+        confirmed=dict(low,at=high['at'],route='curve',validUntil=high['at']+12)
+        row=dict(currency='cbBTC',size=1,reverse=False,alertSample=True,venueCount=2,
+                 leaders=['kyber','curve'],curve=low,kyber=high,confirmed=confirmed)
+        book=dict(time=now,routePolicy=alerts.BEST_POLICIES[-1],confirmationPolicy=alerts.DISTINCT_ROUTES,quotes=[row])
+        expected=(Decimal('1.003'),'Curve',high['at'],alerts.BEST_MODE)
+        self.assertEqual(alerts.sample(now,book),expected)
+        for change in (dict(venueCount=1),dict(leaders=['curve','curve']),dict(leaders=['kyber','wbtc_check']),
+                       dict(leaders=['curve','kyber']),dict(kyber=dict(high,venue='Curve')),
+                       dict(confirmed=dict(confirmed,rawOut=high['rawOut'])),dict(confirmed=dict(confirmed,at=now))):
+            with self.subTest(override=change):
+                self.assertIsNone(alerts.sample(now,dict(book,quotes=[dict(row,**change)])))
+        self.assertIsNone(alerts.sample(now,dict(book,confirmationPolicy='unknown')))
 
     def test_usd_and_weth_policy_has_same_confirmed_receipt_as_previous_policies(self):
         now=time.time()
