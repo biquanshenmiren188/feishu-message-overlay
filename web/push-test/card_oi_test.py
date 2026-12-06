@@ -17,6 +17,30 @@ class CardOITest(unittest.TestCase):
   values['gate']['gate:BTCUSDT']['value']=500000
   result=self.app.web_cards();self.assertEqual(result['decisions']['pair-one'],'allow');self.assertEqual(result['oi']['pair-one']['right']['value'],500000)
   self.assertEqual(right['value'],371600,'Previously returned evidence must not mutate with cache')
+ def test_per_leg_multiplier_contract_controls_public_display_and_filter(self):
+  self.configure('cards', change=lambda settings: settings['advanced'].update(globalOI=50))
+  snapshot=json.loads(self.cards.read_text())
+  card=snapshot['snapshot']['active'][0]
+  card['asset']='XEC'
+  left,right=card['details']['legs']
+  left.update(exchange='bybit',symbol='1000XECUSDT')
+  right.update(exchange='binance',symbol='XECUSDT')
+  self.cards.write_text(json.dumps(snapshot))
+  def read(exchange, now):
+   return exchange, {exchange+':'+symbol:dict(value=value,time=now*1000,basis='double-v1')
+                     for symbol,value in [('XECUSDT',600000),('1000XECUSDT',900000)]}
+  self.app.oi._read=read
+  result=self.app.web_cards()
+  self.assertEqual(result['decisions']['pair-one'],'allow')
+  for evidence in [result['oi'], self.app.public_card_oi()['oi']]:
+   self.assertEqual(evidence['pair-one']['left']['value'],900000)
+   self.assertEqual(evidence['pair-one']['right']['value'],600000)
+  right['symbol']='10000XECUSDT'
+  self.cards.write_text(json.dumps(snapshot))
+  result=self.app.web_cards()
+  self.assertEqual(result['decisions']['pair-one'],'hide')
+  self.assertEqual(result['oi']['pair-one']['right']['status'],'missing')
+
  def test_disabled_or_missing_does_not_return_misleading_reference_value(self):
   self.configure('cards',change=lambda s:s['advanced'].update(globalOI=50,missing='allow'))
   self.app.oi._read=lambda ex,n:(ex,{})
