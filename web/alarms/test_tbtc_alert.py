@@ -24,6 +24,9 @@ class PriceAlertTests(unittest.TestCase):
         history_patch=patch.object(alerts,'ROUND_HISTORY',Path(temp.name)/'rounds.sqlite')
         history_patch.start()
         self.addCleanup(history_patch.stop)
+        self.enterContext(patch.object(alerts,'SNAPSHOT',Path(temp.name)/'quotes.json'))
+        self.enterContext(patch.object(alerts,'FILTER_RULES',Path(temp.name)/'quote-pool-rules.json'))
+        alerts.SNAPSHOT.write_text(json.dumps({'routePolicy':'prefilter-usdt-usdc-v2','quotes':[{'venueCount':2}]}))
         self.store=Store(temp.name)
         self.addCleanup(self.store.db.close)
         alerts.initialize(self.store)
@@ -323,6 +326,146 @@ class PriceAlertTests(unittest.TestCase):
             alerts.tick_prices(self.store)
         latest=self.store.db.execute("SELECT payload FROM events WHERE profile='alice' ORDER BY at DESC LIMIT 1").fetchone()
         self.assertEqual(json.loads(latest[0])['quoteAt'],now+13)
+
+    def test_verified_best_one_venue_history_health_and_page_receipt(self):
+        stamp=time.time()
+        raw='1003000000000000000'
+        verified=dict(rawOut=raw,at=stamp,validUntil=stamp+12,venue='Uniswap V3 via WBTC')
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,
+                 confirmed=verified,second=dict(verified,rawOut='1100000000000000000'))
+        book=dict(time=stamp,routePolicy=alerts.BEST_POLICIES[0],quotes=[row])
+        alerts.SNAPSHOT.write_text(json.dumps(book))
+        self.assertEqual(alerts.sample(stamp+1),(Decimal('1.003'),verified['venue'],stamp,'best_verified'))
+        row['alertSample']=False
+        self.assertIsNone(alerts.sample(stamp+1,book))
+        row['alertSample']=True
+        self.assertIsNone(alerts.sample(stamp+12,book))
+        row['confirmed']=None
+        self.assertIsNone(alerts.sample(stamp+1,book))
+        page=dict(venue=verified['venue'],at=stamp,rawOut=raw,target='1.0026',quoteMode='best_verified')
+        monitor=alerts.QuoteMonitor(alerts.SNAPSHOT.parent/'targets.json')
+        with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db, db:
+            db.execute('CREATE TABLE quote_selection(captured REAL PRIMARY KEY,raw TEXT,venue TEXT,quoted_at REAL,mode TEXT)')
+            db.execute('CREATE TABLE quote_rounds(captured REAL,venues INTEGER,best_raw TEXT,second_raw TEXT,venue TEXT,quoted_at REAL)')
+            db.execute('INSERT INTO quote_selection VALUES(?,?,?,?,?)',(stamp+1,raw,verified['venue'],stamp,'best_verified'))
+            db.execute('INSERT INTO quote_rounds VALUES(?,1,?,NULL,?,?)',(stamp+1,raw,verified['venue'],stamp))
+            db.execute("INSERT INTO quote_selection VALUES(?,NULL,NULL,NULL,NULL)",(stamp+2,))
+            db.execute('INSERT INTO quote_rounds VALUES(?,2,?,?,?,?)',(stamp+2,raw,raw,verified['venue'],stamp+2))
+            self.assertEqual(alerts.latest_confirmed_round(db,stamp,stamp+10),stamp+1)
+        with patch('time.time',return_value=stamp+3):
+            monitor.tick(self.store); alerts.tick_prices(self.store); alerts.tick_prices(self.store)
+            self.assertFalse(alerts.record_page(self.store,'alice',dict(page,rawOut=str(int(raw)+1)))['allowed'])
+            self.assertTrue(alerts.record_page(self.store,'alice',page)['allowed'])
+            del page['quoteMode']
+            self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+            items=alerts.history(self.store,'alice',{})['items']
+            self.assertEqual(len(items),2)
+            self.assertTrue(all('两条路线报价' in item['title'] for item in items))
+        with patch('time.time',return_value=stamp+13):
+            self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+
+    def test_best_snapshot_with_nonqualifying_public_quote_has_no_page_or_bark_receipt(self):
+        now=time.time()
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,confirmed=None,
+                 second=dict(venue='Curve',at=now,rawOut='1004000000000000000',validUntil=now+12))
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICIES[1],quotes=[row])))
+        alerts.tick_prices(self.store)
+        self.assertIsNone(self.store.claim())
+        page=dict(at=now,rawOut=row['second']['rawOut'],target='1.0026',venue='Curve')
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+        row['confirmed']=dict(row['second'],rawOut='1003000000000000000')
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy=alerts.BEST_POLICIES[1],quotes=[row])))
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+        correct=dict(page,rawOut=row['confirmed']['rawOut'],quoteMode='best_verified')
+        self.assertFalse(alerts.record_page(self.store,'alice',dict(correct,quoteMode='second'))['allowed'])
+        self.assertTrue(alerts.record_page(self.store,'alice',correct)['allowed'])
+        for policy in alerts.BEST_POLICIES:
+            for override in ({'alertSample':False},{'alertSample':None},{'confirmed':None},{'venueCount':0}):
+                book=dict(time=now,routePolicy=policy,quotes=[dict(row,**override)])
+                alerts.SNAPSHOT.write_text(json.dumps(book))
+                self.assertIsNone(alerts.sample(now))
+                self.assertFalse(alerts.record_page(self.store,'alice',correct)['allowed'])
+        alerts.SNAPSHOT.write_text(json.dumps(dict(time=now,routePolicy='unknown-future-policy',quotes=[row])))
+        self.assertIsNone(alerts.sample(now))
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+        alerts.SNAPSHOT.unlink()
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+
+    def test_dual_route_snapshot_uses_two_markets_and_the_lower_amount(self):
+        now=time.time()
+        low=dict(venue='Curve',at=now,rawOut='1003000000000000000')
+        high=dict(venue='KyberSwap',at=now-.1,rawOut='1004000000000000000')
+        confirmed=dict(low,at=high['at'],route='curve',validUntil=high['at']+12)
+        row=dict(currency='cbBTC',size=1,reverse=False,alertSample=True,venueCount=2,
+                 leaders=['kyber','curve'],curve=low,kyber=high,confirmed=confirmed)
+        book=dict(time=now,routePolicy=alerts.BEST_POLICIES[-1],confirmationPolicy=alerts.DISTINCT_ROUTES,quotes=[row])
+        expected=(Decimal('1.003'),'Curve',high['at'],alerts.BEST_MODE)
+        self.assertEqual(alerts.sample(now,book),expected)
+        for change in (dict(venueCount=1),dict(leaders=['curve','curve']),dict(leaders=['kyber','wbtc_check']),
+                       dict(leaders=['curve','kyber']),dict(kyber=dict(high,venue='Curve')),
+                       dict(confirmed=dict(confirmed,rawOut=high['rawOut'])),dict(confirmed=dict(confirmed,at=now))):
+            with self.subTest(override=change):
+                self.assertIsNone(alerts.sample(now,dict(book,quotes=[dict(row,**change)])))
+        self.assertIsNone(alerts.sample(now,dict(book,confirmationPolicy='unknown')))
+
+    def test_usd_and_weth_policy_has_same_confirmed_receipt_as_previous_policies(self):
+        now=time.time()
+        quote=dict(rawOut='1003000000000000001',venue='Curve',at=now,validUntil=now+12)
+        row=dict(currency='cbBTC',size=1,reverse=False,venueCount=1,alertSample=True,confirmed=quote)
+        receipt=dict(rawOut=quote['rawOut'],venue=quote['venue'],at=now,quoteMode='best_verified')
+        expected=(Decimal('1.003000000000000001'),'Curve',now,'best_verified')
+        for policy in ('prefilter-usdt-usdc-wbtc-best-v4','prefilter-usd-symbol-multihop-v5',
+                       'prefilter-usd-weth-multihop-v6'):
+            with self.subTest(policy=policy):
+                book=dict(time=now,routePolicy=policy,quotes=[row])
+                alerts.SNAPSHOT.write_text(json.dumps(book))
+                self.assertEqual(alerts.sample(now),expected)
+                self.assertEqual(alerts.page_quote_mode(receipt,now),'best_verified')
+                self.assertIsNone(alerts.page_quote_mode(dict(receipt,quoteMode=None),now))
+                self.assertIsNone(alerts.page_quote_mode(dict(receipt,rawOut='1003000000000000000'),now))
+
+    def test_filter_update_invalidates_sql_snapshot_page_and_queued_bark(self):
+        stamp=time.time()
+        raw='1003000000000000000'
+        confirmed=dict(rawOut=raw,at=stamp+2,validUntil=stamp+14,venue='Curve',filterRevision=1)
+        row=dict(currency='cbBTC',size=1,reverse=False,alertSample=True,venueCount=1,confirmed=confirmed,filterRevision=1)
+        book=dict(time=stamp+3,routePolicy=alerts.BEST_POLICIES[-1],quotes=[row],filterRevision=1)
+        alerts.SNAPSHOT.write_text(json.dumps(book))
+        page=dict(at=stamp+2,rawOut=raw,venue='Curve',quoteMode='best_verified',filterRevision=1)
+        alerts.FILTER_RULES.write_text(json.dumps(dict(revision=1,changedAt=stamp,blockUsd=True,tokens=[])))
+        self.assertIsNotNone(alerts.sample(stamp+4))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,filterRevision=0)))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,quotes=[dict(row,confirmed=dict(confirmed,at=stamp-1))])))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,quotes=[dict(row,confirmed=dict(confirmed,filterRevision=0))])))
+        with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db,db:
+            db.execute('CREATE TABLE quote_selection(captured REAL,raw TEXT,venue TEXT,quoted_at REAL,mode TEXT,filter_revision INTEGER)')
+            db.execute('CREATE TABLE quote_rounds(captured REAL,venues INTEGER,best_raw TEXT,second_raw TEXT,venue TEXT,quoted_at REAL)')
+            for offset,revision,quoted in [(1,0,1),(2,None,2),(3,1,-1),(4,2,2)]:
+                db.execute('INSERT INTO quote_selection VALUES(?,?,?,?,?,?)',(stamp+offset,raw,'Curve',stamp+quoted,'best_verified',revision))
+            db.execute('INSERT INTO quote_rounds VALUES(?,?,?,?,?,?)',(stamp+5,2,raw,raw,'legacy',stamp+5))
+            db.commit()
+            self.assertFalse(alerts.price_rounds(db,stamp-10,stamp+6,(1,stamp)))
+            self.assertIsNone(alerts.page_quote_mode(page,stamp+6))
+            db.execute('INSERT INTO quote_selection VALUES(?,?,?,?,?,?)',(stamp+6,raw,'Curve',stamp+2,'best_verified',1))
+            db.commit()
+            self.assertEqual(alerts.latest_confirmed_round(db,stamp-10,stamp+7,(1,stamp)),stamp+6)
+            self.assertEqual(alerts.page_quote_mode(page,stamp+7),'best_verified')
+            self.assertIsNone(alerts.page_quote_mode(dict(page,filterRevision=0),stamp+7))
+        with patch('time.time',return_value=stamp+7):
+            alerts.tick_prices(self.store)
+            event=self.store.claim()
+            payload=json.loads(event['payload'])
+            self.assertEqual(payload['filterRevision'],1)
+            self.assertTrue(alerts.valid_delivery(self.store,event['profile'],payload))
+            self.assertFalse(alerts.valid_delivery(self.store,event['profile'],dict(payload,filterRevision=0)))
+            alerts.FILTER_RULES.write_text(json.dumps(dict(revision=2,changedAt=stamp+7,blockUsd=False,tokens=[])))
+            self.assertFalse(self.store.begin_send(event))
+            self.assertIsNone(alerts.sample(stamp+7))
+        alerts.FILTER_RULES.write_text('invalid')
+        self.assertIsNone(alerts.filter_version())
+        self.assertIsNone(alerts.sample(stamp+7))
+        self.assertIsNone(alerts.page_quote_mode(page,stamp+7))
+        self.assertFalse(alerts.valid_delivery(self.store,'alice',payload))
 
     def test_channels_preserve_target_and_cancel_only_bark(self):
         def update(page,bark):

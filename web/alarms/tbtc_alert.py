@@ -13,6 +13,7 @@ from store import Conflict
 
 SNAPSHOT = Path('/var/lib/radar-tbtc/public/quotes.json')
 ROUND_HISTORY = SNAPSHOT.parent.parent / 'quote-rounds.sqlite'
+FILTER_RULES = SNAPSHOT.parent.parent / 'quote-pool-rules.json'
 RULE = 'tbtc-price'
 MINT_RULE = 'tbtc-mint'
 LARGE_RULE = 'tbtc-backed-mint'
@@ -21,6 +22,32 @@ SALE_RULE = 'tbtc-large-sale'
 SELLERS = SNAPSHOT.with_name('sellers.json')
 DEPOSITS = SNAPSHOT.with_name('deposits.json')
 SUPPLY = SNAPSHOT.with_name('supply.json')
+BEST_POLICIES = ('prefilter-usdt-usdc-wbtc-best-v4', 'prefilter-usd-symbol-multihop-v5',
+                 'prefilter-usd-weth-multihop-v6')
+SECOND_POLICIES = (None,'exclude-usdt-usdc-v1','prefilter-usdt-usdc-v2','prefilter-usdt-usdc-wbtc-check-v3')
+BEST_MODE = 'best_verified'
+DISTINCT_ROUTES = 'distinct-clean-pools-v1'
+MARKET_SOURCES = frozenset(('kyber','sushi','curve','clean_split'))
+PRICE_LABELS = {'second': '次优报价', BEST_MODE: '两条路线报价'}
+
+
+def filter_version():
+    try:
+        rules = json.loads(FILTER_RULES.read_bytes())
+        revision, changed = rules['revision'], rules['changedAt']
+        if (type(revision) is not int or revision <= 0 or type(changed) not in (int, float)
+                or not math.isfinite(changed) or changed <= 0 or type(rules['blockUsd']) is not bool
+                or not isinstance(rules['tokens'],list)):
+            return None
+        if any(not re.fullmatch(r'0x[0-9a-f]{40}',token['address'])
+               or not isinstance(token['symbol'],str) or not token['symbol'].strip() for token in rules['tokens']):
+            return None
+        return revision, changed
+    except FileNotFoundError:
+        return 0, 0
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
 
 
 def initialize(store):
@@ -31,6 +58,10 @@ def initialize(store):
         store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_page_history(
             profile TEXT NOT NULL, at REAL NOT NULL, venue TEXT NOT NULL, target TEXT NOT NULL,
             price TEXT NOT NULL, PRIMARY KEY(profile,at,venue,target))""")
+        # Keep the original five-column history writable by the previous server on rollback.
+        store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_page_quote_modes(
+            profile TEXT NOT NULL, at REAL NOT NULL, venue TEXT NOT NULL, target TEXT NOT NULL,
+            mode TEXT NOT NULL, PRIMARY KEY(profile,at,venue,target))""")
         store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_price_alerts(
             profile TEXT PRIMARY KEY,target TEXT,revision INTEGER NOT NULL,last_sample TEXT,
             hits INTEGER NOT NULL DEFAULT 0, fired INTEGER NOT NULL DEFAULT 0)""")
@@ -75,16 +106,42 @@ def initialize(store):
                 SELECT profile,round_cursor,target,bark_enabled FROM tbtc_price_alerts""")
 
 
-def sample(now):
+def sample(now, book=None, version=None):
     try:
-        book = json.loads(SNAPSHOT.read_bytes())
-        row = next(r for r in book['quotes'] if r['currency']=='cbBTC' and r['size']==1 and not r['reverse'])
-        if row.get('venueCount',2)<2 or row.get('alertSample') is False:
+        version = version if version is not None else filter_version()
+        if version is None:
             return None
-        quote = row['second']
+        revision, changed = version
+        if book is None:
+            book = json.loads(SNAPSHOT.read_bytes())
+        if book.get('filterRevision',0) != revision or book['time'] < changed:
+            return None
+        row = next(r for r in book['quotes'] if r['currency']=='cbBTC' and r['size']==1 and not r['reverse'])
+        policy = book.get('routePolicy')
+        best = policy in BEST_POLICIES
+        if best:
+            if row.get('alertSample') is not True or row.get('venueCount',0)<1:
+                return None
+        elif policy not in SECOND_POLICIES or row.get('venueCount',2)<2 or row.get('alertSample') is False:
+            return None
+        quote = row['confirmed' if best else 'second']
         at, raw = quote['at'], int(quote['rawOut'])
+        if best and book.get('confirmationPolicy') is not None:
+            leaders = row.get('leaders')
+            if (book['confirmationPolicy'] != DISTINCT_ROUTES or row['venueCount'] < 2
+                    or not isinstance(leaders,list) or len(leaders) != 2 or len(set(leaders)) != 2
+                    or not set(leaders) <= MARKET_SOURCES or quote.get('route') != leaders[1]):
+                return None
+            first, second = (row[name] for name in leaders)
+            if (not first['venue'] or first['venue'] == second['venue'] or second['venue'] != quote['venue']
+                    or min(int(first['rawOut']),int(second['rawOut'])) != raw or int(second['rawOut']) != raw
+                    or min(first['at'],second['at']) != at):
+                return None
+        if at < changed or (revision and (not best or quote.get('filterRevision') != revision
+                                         or row.get('filterRevision') != revision)):
+            return None
         if raw > 0 and 0 <= now-at and now<quote['validUntil'] and 0 <= now-book['time'] < 12:
-            return Decimal(raw).scaleb(-18),quote['venue'],at,'second'
+            return Decimal(raw).scaleb(-18),quote['venue'],at,BEST_MODE if best else 'second'
     except (OSError, ValueError, KeyError, StopIteration, TypeError):
         pass
     return None
@@ -107,6 +164,43 @@ def state(store, profile):
                     depositThreshold=row['deposit_threshold'] if row else '30')
 
 
+def page_quote_mode(data,now):
+    requested=data.get('quoteMode')
+    version=filter_version()
+    if version is None:return None
+    revision,changed=version
+    if requested not in (None, 'second', BEST_MODE):
+        return None
+    try:
+        book=json.loads(SNAPSHOT.read_bytes())
+    except (OSError,ValueError):
+        return None
+    if not isinstance(book,dict) or not book.get('quotes'):
+        return None
+    if book.get('filterRevision',0)!=revision or data.get('filterRevision',0)!=revision or data['at']<changed:
+        return None
+    if book.get('routePolicy') in SECOND_POLICIES:
+        return 'second' if not revision and requested!=BEST_MODE else None
+    if book.get('routePolicy') not in BEST_POLICIES or requested!=BEST_MODE:
+        return None
+    at=data['at']
+    if not 0<=now-at<12:
+        return None
+    if ROUND_HISTORY.is_file():
+        try:
+            with closing(sqlite3.connect(ROUND_HISTORY.as_uri()+'?mode=ro',uri=True,timeout=.15)) as db:
+                constraint,params=selection_filter(db,version)
+                match=db.execute("""SELECT 1 FROM quote_selection WHERE captured BETWEEN ? AND ?
+                        AND mode=? AND quoted_at=? AND venue=? AND raw=? AND """+constraint+" LIMIT 1",
+                        (max(now-12,changed),now,BEST_MODE,at,data['venue'],data['rawOut'],*params)).fetchone()
+                return BEST_MODE if match else None
+        except sqlite3.Error:
+            return None
+    quote=sample(now,book,version)
+    if quote==(Decimal(data['rawOut']).scaleb(-18),data['venue'],at,BEST_MODE):
+        return BEST_MODE
+
+
 def record_page(store,profile,data):
     at,venue,raw=data.get('at'),data.get('venue'),data.get('rawOut')
     if (type(at) not in (float,int) or not math.isfinite(at) or not -10<=time.time()-at<=120
@@ -118,9 +212,15 @@ def record_page(store,profile,data):
         config=state(store,profile)
         allowed=bool(at >= site_tasks.since(RULE) and config['masterEnabled'] and at>=config['masterSince'] and config['pageEnabled']
                      and config['target'] and config['target']==data.get('target') and price>=Decimal(config['target']))
-        if allowed:
+        mode=page_quote_mode(data,time.time()) if allowed else None
+        allowed=bool(mode)
+        if mode:
             store.db.execute('INSERT OR IGNORE INTO tbtc_page_history VALUES (?,?,?,?,?)',
                              (profile,at,venue,config['target'],format(price,'.4f')))
+            if mode==BEST_MODE:
+                store.db.execute('INSERT OR IGNORE INTO tbtc_page_quote_modes VALUES (?,?,?,?,?)',
+                                 (profile,at,venue,config['target'],mode))
+                store.db.execute('DELETE FROM tbtc_page_quote_modes WHERE profile=? AND at<?',(profile,time.time()-30*86400))
             store.db.execute('DELETE FROM tbtc_page_history WHERE profile=? AND at<?',(profile,time.time()-30*86400))
     return {'ok':True,'allowed':allowed}
 
@@ -138,8 +238,10 @@ def history(store,profile,query):
     ), alerts AS (
         SELECT at,rule_id,title,body,ref,json_group_array(status) statuses,json_group_array(id) ids FROM deliveries
         GROUP BY at,rule_id,title,body,ref
-        UNION ALL SELECT at,'page','页面报价达标 · '||venue,'1 cbBTC ≈ '||price||' tBTC · 目标 '||target,'','[]','[]'
-        FROM tbtc_page_history WHERE profile=? AND at BETWEEN ? AND ?
+        UNION ALL SELECT at,'page',CASE WHEN mode='best_verified' THEN '页面两条路线报价达标 · '
+            ELSE '页面报价达标 · ' END||venue,'1 cbBTC ≈ '||price||' tBTC · 目标 '||target,'','[]','[]'
+        FROM tbtc_page_history LEFT JOIN tbtc_page_quote_modes USING(profile,at,venue,target)
+        WHERE profile=? AND at BETWEEN ? AND ?
     ) SELECT at,rule_id,title,body,statuses,ids,COUNT(*) OVER () total FROM alerts
     ORDER BY at DESC,rule_id,title,body,ref LIMIT 6 OFFSET ?"""
     with store.lock:
@@ -445,20 +547,49 @@ def tick_chain(store):
         enqueue_mints(store,now)
 
 
-def price_rounds(reader, after, through):
+def selection_filter(reader, version):
+    revision, changed = version
+    columns = {row[1] for row in reader.execute('PRAGMA table_info(quote_selection)')}
+    if 'filter_revision' not in columns:
+        return ('0' if revision else '1'), ()
+    if not revision:
+        return 'coalesce(filter_revision,0)=0', ()
+    return "filter_revision=? AND quoted_at>=? AND mode='best_verified'", (revision, changed)
+
+
+def price_rounds(reader, after, through, version=(0,0)):
     # Old rounds keep the policy in effect when they were collected. An empty
     # selection in a new round means the collector had no valid quote.
     legacy="""SELECT captured,CASE WHEN venues=1 THEN best_raw ELSE second_raw END AS raw,
               venue,quoted_at,CASE WHEN venues=1 THEN 'single' ELSE 'second' END AS mode
               FROM quote_rounds WHERE captured>? AND captured<=?"""
-    bounds=(after,through)
+    bounds=(max(after,version[1]),through)
+    if version[0]:legacy+=" AND 0"
     if reader.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quote_selection'").fetchone():
         legacy+=" AND NOT EXISTS (SELECT 1 FROM quote_selection s WHERE s.captured=quote_rounds.captured)"
-        query="SELECT captured,raw,venue,quoted_at,mode FROM quote_selection WHERE captured>? AND captured<=? UNION ALL "+legacy
-        bounds+=bounds
+        condition,params=selection_filter(reader,version)
+        query="SELECT captured,raw,venue,quoted_at,mode FROM quote_selection WHERE captured>? AND captured<=? AND "+condition+" UNION ALL "+legacy
+        bounds=(*bounds,*params,*bounds)
     else:
         query=legacy
     return reader.execute(query+" ORDER BY captured LIMIT 256",bounds).fetchall()
+
+
+def latest_confirmed_round(reader, since, now, version=(0,0)):
+    bounds=(max(since,version[1]),now)
+    legacy="""SELECT captured FROM quote_rounds WHERE captured BETWEEN ? AND ?
+              AND venues>=2 AND second_raw IS NOT NULL"""
+    if version[0]:legacy+=" AND 0"
+    if reader.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quote_selection'").fetchone():
+        legacy+=" AND NOT EXISTS (SELECT 1 FROM quote_selection s WHERE s.captured=quote_rounds.captured)"
+        condition,params=selection_filter(reader,version)
+        query="""SELECT captured FROM quote_selection WHERE captured BETWEEN ? AND ?
+                 AND mode IN ('best_verified','second') AND raw IS NOT NULL AND """+condition+" UNION ALL "+legacy
+        bounds=(*bounds,*params,*bounds)
+    else:
+        query=legacy
+    row=reader.execute(query+' ORDER BY captured DESC LIMIT 1',bounds).fetchone()
+    return row[0] if row else 0
 
 
 class QuoteMonitor:
@@ -491,15 +622,14 @@ class QuoteMonitor:
                 store.db.execute("DELETE FROM tbtc_quote_health WHERE profile=?", (profile,))
             if not subscribed:
                 return
+            version=filter_version()
+            if version is None:return
             latest = 0
             search_since = min([now-60] + [r['warned'] for r in states.values() if r['warned']])
             if ROUND_HISTORY.is_file():
                 try:
                     with closing(sqlite3.connect(ROUND_HISTORY.as_uri()+'?mode=ro',uri=True,timeout=.1)) as reader:
-                        row = reader.execute("""SELECT captured FROM quote_rounds WHERE captured>=?
-                            AND captured<=? AND venues>=2 AND second_raw IS NOT NULL
-                            ORDER BY captured DESC LIMIT 1""",(search_since,now)).fetchone()
-                        latest = row[0] if row else 0
+                        latest = latest_confirmed_round(reader,search_since,now,version)
                 except sqlite3.OperationalError:
                     # A missing/unreadable collector cannot confirm the target either.
                     latest = 0
@@ -508,14 +638,17 @@ class QuoteMonitor:
                 if state is None:
                     store.db.execute("INSERT INTO tbtc_quote_health VALUES(?,?,0)",(profile,now))
                     continue
-                since = max(state['since'], enabled, rule['master_since'])
+                if state['warned'] and state['warned'] < version[1]:
+                    store.db.execute('UPDATE tbtc_quote_health SET since=?,warned=0 WHERE profile=?',(version[1],profile))
+                    continue
+                since = max(state['since'], enabled, rule['master_since'], version[1])
                 if latest>since and latest>state['warned']:
                     store.db.execute("UPDATE tbtc_quote_health SET since=?,warned=0 WHERE profile=?",
                                      (max(since,latest),profile))
                 elif not state['warned'] and now-max(since,latest)>=60:
-                    payload = dict(title='tBTC 报价源不足',body='已连续 60 秒没有同轮两家有效报价，到价提醒暂时无法确认。恢复后自动继续。',
+                    payload = dict(title='tBTC 报价待核实',body='已连续 60 秒未取得可用于到价提醒的核实报价。恢复后自动继续。',
                                    group='tBTC 报价状态',level='passive',target=rule['target'],
-                                   quoteGapAt=now,url='https://leida.shenmiren.work/radar/tbtc/')
+                                   quoteGapAt=now,filterRevision=version[0],url='https://leida.shenmiren.work/radar/tbtc/')
                     for device in store.db.execute("SELECT * FROM devices WHERE profile=?",(profile,)).fetchall():
                         store.event(profile,RULE,payload,device,now)
                     store.db.execute("UPDATE tbtc_quote_health SET warned=? WHERE profile=?",(now,profile))
@@ -523,21 +656,23 @@ class QuoteMonitor:
 
 def tick_prices(store):
     now = time.time()
-    start = site_tasks.since(RULE)
+    version=filter_version()
+    if version is None:return
+    start = max(site_tasks.since(RULE),version[1])
     if now < start: return
     with store.lock, store.db:
         rules = store.db.execute('SELECT * FROM tbtc_price_alerts WHERE master_enabled=1 AND target IS NOT NULL AND bark_enabled=1').fetchall()
         if not rules: return
         if ROUND_HISTORY.is_file():
             with closing(sqlite3.connect(ROUND_HISTORY.as_uri()+'?mode=ro',uri=True)) as reader:
-                rounds=price_rounds(reader,max(start, min(r['round_cursor'] for r in rules)),now)
+                rounds=price_rounds(reader,max(start, min(r['round_cursor'] for r in rules)),now,version)
             if not rounds:return
             samples=[(captured,Decimal(raw).scaleb(-18),venue,at,mode)
-                     for captured,raw,venue,at,mode in rounds if mode=='second' and raw is not None and venue and at is not None]
+                     for captured,raw,venue,at,mode in rounds if mode in PRICE_LABELS and raw is not None and venue and at is not None]
             through=rounds[-1][0]
         else:
             # Keep reading the live snapshot when running with the previous collector.
-            quote=sample(now)
+            quote=sample(now,version=version)
             if not quote:return
             samples=[(now,*quote)]
             through=now
@@ -553,10 +688,11 @@ def tick_prices(store):
                 last=f'{venue}:{at}'
                 if reached:
                     clock=time.strftime('%H:%M:%S',time.gmtime(at+8*3600))
-                    label={'okx':'OKX 优先报价','single':'单源最优价','second':'次优报价'}[mode]
+                    label=PRICE_LABELS[mode]
                     payload=dict(title='tBTC '+label+'已达 '+rule['target'],
                                  body=f'触发时 1 cbBTC ≈ {price:.4f} tBTC · {venue} · {clock}（北京）',
                                  target=rule['target'],quoteAt=at,quotePrice=str(price),venue=venue,quoteMode=mode,
+                                 filterRevision=version[0],
                                  group='tBTC 价格报警',level='critical',url='https://leida.shenmiren.work/radar/tbtc/')
                     devices=store.db.execute('SELECT * FROM devices WHERE profile=?',(rule['profile'],)).fetchall()
                     for device in devices or [None]:
@@ -573,6 +709,11 @@ def tick(store):
 def valid_delivery(store, profile, payload):
     row=store.db.execute('SELECT target FROM tbtc_price_alerts WHERE profile=? AND master_enabled=1 AND bark_enabled=1',(profile,)).fetchone()
     if not row or not row['target'] or row['target']!=payload.get('target'):
+        return False
+    version=filter_version()
+    if version is None or payload.get('filterRevision',0)!=version[0]:
+        return False
+    if version[0] and payload.get('quoteGapAt',payload.get('quoteAt',0)) < version[1]:
         return False
     if 'quoteGapAt' in payload:
         state=store.db.execute("SELECT warned FROM tbtc_quote_health WHERE profile=?",(profile,)).fetchone()
