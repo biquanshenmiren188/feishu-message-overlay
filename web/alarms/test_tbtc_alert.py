@@ -25,6 +25,7 @@ class PriceAlertTests(unittest.TestCase):
         history_patch.start()
         self.addCleanup(history_patch.stop)
         self.enterContext(patch.object(alerts,'SNAPSHOT',Path(temp.name)/'quotes.json'))
+        self.enterContext(patch.object(alerts,'FILTER_RULES',Path(temp.name)/'quote-pool-rules.json'))
         alerts.SNAPSHOT.write_text(json.dumps({'routePolicy':'prefilter-usdt-usdc-v2','quotes':[{'venueCount':2}]}))
         self.store=Store(temp.name)
         self.addCleanup(self.store.db.close)
@@ -405,6 +406,49 @@ class PriceAlertTests(unittest.TestCase):
                 self.assertEqual(alerts.page_quote_mode(receipt,now),'best_verified')
                 self.assertIsNone(alerts.page_quote_mode(dict(receipt,quoteMode=None),now))
                 self.assertIsNone(alerts.page_quote_mode(dict(receipt,rawOut='1003000000000000000'),now))
+
+    def test_filter_update_invalidates_sql_snapshot_page_and_queued_bark(self):
+        stamp=time.time()
+        raw='1003000000000000000'
+        confirmed=dict(rawOut=raw,at=stamp+2,validUntil=stamp+14,venue='Curve',filterRevision=1)
+        row=dict(currency='cbBTC',size=1,reverse=False,alertSample=True,venueCount=1,confirmed=confirmed,filterRevision=1)
+        book=dict(time=stamp+3,routePolicy=alerts.BEST_POLICIES[-1],quotes=[row],filterRevision=1)
+        alerts.SNAPSHOT.write_text(json.dumps(book))
+        page=dict(at=stamp+2,rawOut=raw,venue='Curve',quoteMode='best_verified',filterRevision=1)
+        alerts.FILTER_RULES.write_text(json.dumps(dict(revision=1,changedAt=stamp,blockUsd=True,tokens=[])))
+        self.assertIsNotNone(alerts.sample(stamp+4))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,filterRevision=0)))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,quotes=[dict(row,confirmed=dict(confirmed,at=stamp-1))])))
+        self.assertIsNone(alerts.sample(stamp+4,dict(book,quotes=[dict(row,confirmed=dict(confirmed,filterRevision=0))])))
+        with closing(sqlite3.connect(alerts.ROUND_HISTORY)) as db,db:
+            db.execute('CREATE TABLE quote_selection(captured REAL,raw TEXT,venue TEXT,quoted_at REAL,mode TEXT,filter_revision INTEGER)')
+            db.execute('CREATE TABLE quote_rounds(captured REAL,venues INTEGER,best_raw TEXT,second_raw TEXT,venue TEXT,quoted_at REAL)')
+            for offset,revision,quoted in [(1,0,1),(2,None,2),(3,1,-1),(4,2,2)]:
+                db.execute('INSERT INTO quote_selection VALUES(?,?,?,?,?,?)',(stamp+offset,raw,'Curve',stamp+quoted,'best_verified',revision))
+            db.execute('INSERT INTO quote_rounds VALUES(?,?,?,?,?,?)',(stamp+5,2,raw,raw,'legacy',stamp+5))
+            db.commit()
+            self.assertFalse(alerts.price_rounds(db,stamp-10,stamp+6,(1,stamp)))
+            self.assertIsNone(alerts.page_quote_mode(page,stamp+6))
+            db.execute('INSERT INTO quote_selection VALUES(?,?,?,?,?,?)',(stamp+6,raw,'Curve',stamp+2,'best_verified',1))
+            db.commit()
+            self.assertEqual(alerts.latest_confirmed_round(db,stamp-10,stamp+7,(1,stamp)),stamp+6)
+            self.assertEqual(alerts.page_quote_mode(page,stamp+7),'best_verified')
+            self.assertIsNone(alerts.page_quote_mode(dict(page,filterRevision=0),stamp+7))
+        with patch('time.time',return_value=stamp+7):
+            alerts.tick_prices(self.store)
+            event=self.store.claim()
+            payload=json.loads(event['payload'])
+            self.assertEqual(payload['filterRevision'],1)
+            self.assertTrue(alerts.valid_delivery(self.store,event['profile'],payload))
+            self.assertFalse(alerts.valid_delivery(self.store,event['profile'],dict(payload,filterRevision=0)))
+            alerts.FILTER_RULES.write_text(json.dumps(dict(revision=2,changedAt=stamp+7,blockUsd=False,tokens=[])))
+            self.assertFalse(self.store.begin_send(event))
+            self.assertIsNone(alerts.sample(stamp+7))
+        alerts.FILTER_RULES.write_text('invalid')
+        self.assertIsNone(alerts.filter_version())
+        self.assertIsNone(alerts.sample(stamp+7))
+        self.assertIsNone(alerts.page_quote_mode(page,stamp+7))
+        self.assertFalse(alerts.valid_delivery(self.store,'alice',payload))
 
     def test_channels_preserve_target_and_cancel_only_bark(self):
         def update(page,bark):
