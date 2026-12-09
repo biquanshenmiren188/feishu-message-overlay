@@ -121,6 +121,13 @@ for (const [engine,width,height,entry] of [
   assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'list');
   await page.getByRole('button',{name:'卡片',exact:true}).click();
   assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'cards');
+  if (width<720) {
+    const [historyBottom,cardPaneTop]=await page.evaluate(()=>[
+      document.querySelector('#board').getBoundingClientRect().bottom,
+      document.querySelector('#basis-pane').getBoundingClientRect().top
+    ]);
+    assert.ok(historyBottom<=cardPaneTop+1,'robot history must not overlap card controls');
+  }
   await page.locator('.bp-board [data-id="card-SS"] [data-action="window"]').click();
   const detail=page.getByRole('dialog',{name:'时间与窗口'});
   await detail.waitFor();
