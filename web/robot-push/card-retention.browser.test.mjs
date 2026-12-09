@@ -53,4 +53,39 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
  await ingest(4000,packet(4000,[{...card,id:'span-new'}],failed.snapshot.retained));
  assert.equal(await visible(),1);assert.equal(await page.locator('.bp-card').getAttribute('data-id'),'span-new');assert.equal(await page.locator('.bp-card').getAttribute('data-state'),'active');
  await load();await ingest(32000,failed);assert.equal(await visible(),0,'late delivery does not revive expired history');
+ if(!compiled)await t.test('regular and SS cards, counts and blocked previews switch together in list view',async()=>{
+  const decisions={alpha:'allow',spot:'allow',mixed:'allow',regularHidden:'hide',spotHidden:'hide'};
+  const realPolicy={'policy.js':'card-policy.js','card-manager.js':'card-manager.js','card-oi.js':'card-oi.js','rule-events.js':'rule-events.js'};
+  for(const [url,file] of Object.entries(realPolicy))files['/'+url]=await readFile(new URL(file,import.meta.url),'utf8');
+  await page.route('**/card-decisions',route=>route.fulfill({json:{revision:1,cardsEnabled:true,decisions}}));
+  await page.evaluate(()=>localStorage.setItem('radar-settings-token','local-fixture'));
+  await load();
+  const entry=(id,strategy)=>({...card,id,pair:id,asset:id,strategy});
+  const regular=entry('alpha','FF'), spot=entry('spot','SS'), mixed=entry('mixed','SF');
+  const regularHidden=entry('regularHidden','FS'),spotHidden=entry('spotHidden','SS');
+  await page.evaluate(()=>{window.RadarBotZone={isSS:()=>window.ss===true};});
+  const select=ss=>page.evaluate(ss=>{window.ss=ss;window.dispatchEvent(new Event('radar-bot-zone-change'));},ss);
+  const check=async(ids,active)=>{
+   assert.deepEqual(await page.locator('.bp-board .bp-card').evaluateAll(nodes=>nodes.map(n=>n.dataset.id).sort()),ids);
+   assert.equal(await page.locator('.bp-count').innerText(),active+' ACTIVE');
+  };
+  await ingest(0,packet(0,[regular,spot,regularHidden,spotHidden]));
+  await page.locator('.bp-board [data-id="alpha"]').waitFor();
+  const blocked=page.getByRole('button',{name:'已屏蔽 1 张'});
+  const inspectHidden=async(id)=>{
+   await blocked.click();assert.deepEqual(await page.locator('.bp-blocked-list .bp-card').evaluateAll(nodes=>nodes.map(n=>n.dataset.id)),[id]);
+   await page.getByRole('button',{name:'关闭已屏蔽卡片'}).click();
+  };
+  await check(['alpha'],1);await inspectHidden('regularHidden');
+  await page.getByRole('button',{name:'列表',exact:true}).click();
+  await page.evaluate(()=>window.defer=true);
+  await select(true);await check(['spot'],1);await inspectHidden('spotHidden');
+  assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'list');
+  await page.evaluate(()=>window.defer=false);
+  await ingest(1000,packet(1000,[mixed], [{card:spot,expiredAt:iso(1000)}]));
+  await check(['spot'],0);
+  await select(false);await check(['alpha','mixed'],1);
+  await tick(32000);await select(true);await check([],0);
+  assert.equal(await page.locator('.bp-blocked-button').textContent(),'已屏蔽 0 张');
+ });
 });

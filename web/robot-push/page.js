@@ -156,8 +156,8 @@ function fitFeed(force){
  board.dataset.fitStatus=required<=board.clientHeight?'fully-fitted':'native-history';board.title='';if(pane)document.querySelector('main').style.setProperty('--bot-feed-pane-height',pane.getBoundingClientRect().height+'px');updateProgress();
 }
 
-function render(anchor=null){
- if(mobileScrollGate.defer(render,()=>render(anchor)))return;
+function render(anchor=null,zoneChanged=false){
+ if(!zoneChanged&&mobileScrollGate.defer(render,()=>render(anchor)))return;
  if(touchActive||touchSettling||detailOpen){deferredRefresh=true;return;}
  return preserveReading(()=>renderFeed(anchor));
 }
@@ -186,10 +186,14 @@ function schedule(){
 const entryPosition=createEntryPosition({board,feed,busy:()=>touchActive||touchSettling||detailOpen||mobileScrollGate.active,
  prepare:()=>{reader.configure(reader.enabled,reader.seconds,Date.now());reader.show(reader.ids.at(-1));reader.focus(reader.ids.at(-1),Date.now());fitCards(true);guardScroll();},
  settled:()=>{lastTop=board.scrollTop;newCount=0;status();updateLatest();updateProgress();schedule();}});
-function accept(batch,{audible=[],emptyMessage='等待新的机器人消息'}={}){
- return preserveReading(()=>acceptFeed(batch,{audible,emptyMessage}));
+function accept(batch,{audible=[],emptyMessage='等待新的机器人消息',zoneChanged=false}={}){
+ if(zoneChanged){
+  clearTimeout(touchQuiet);touchActive=false;touchSettling=false;pendingTouchStep=0;deferredRefresh=false;
+  detailOpen=null;$('detail-content').replaceChildren();$('message-detail').close();
+ }
+ return preserveReading(()=>acceptFeed(batch,{audible,emptyMessage,zoneChanged}));
 }
-function acceptFeed(batch,{audible,emptyMessage}){
+function acceptFeed(batch,{audible,emptyMessage,zoneChanged}){
  $('empty').textContent=emptyMessage;
  alertNew(audible);if(!batch)return;
  const previous=new Set(store.messages.map(message=>message.id)),added=batch.messages.filter(message=>!previous.has(message.id)).map(message=>message.id);
@@ -202,7 +206,7 @@ function acceptFeed(batch,{audible,emptyMessage}){
  if(detailOpen&&!allowed.has(detailOpen.focus)&&!pinHistory.contains(detailOpen.focus)){detailOpen=null;$('detail-content').replaceChildren();$('message-detail').close();}
  reader.synchronize(store.messages.map(message=>message.id),Date.now());
  if(touchActive||touchSettling||detailOpen){deferredRefresh=true;return;}
- newCount+=added.length;render();
+ newCount+=added.length;render(null,zoneChanged);
  entryPosition.update();
  const remaining=Math.max(0,reader.ids.length-1-reader.ids.indexOf(reader.current));
  $('new-messages').hidden=false;$('new-messages').textContent='到最新';

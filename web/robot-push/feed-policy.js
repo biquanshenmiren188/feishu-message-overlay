@@ -1,4 +1,5 @@
 import {FeedStore} from './feed-color.js?v=20261028-feed1';
+import {isSSZone,zoneMessage,zoneMessages} from './feed-zone.js';
 
 export const DECISION_TTL=10000;
 export function fingerprintText(message){
@@ -50,11 +51,11 @@ export class FeedPolicyState {
   }
   project(now){
     const visible=message=>['public','allow','mute'].includes(this.outcome(message,now));
-    return {messages:this.source.messages.filter(visible),pinned:this.source.pinned&&visible(this.source.pinned)?this.source.pinned:null};
+    return {messages:zoneMessages(this.source.messages.filter(visible)),pinned:this.source.pinned&&visible(this.source.pinned)?zoneMessage(this.source.pinned):null};
   }
   blockedSnapshot(now){
     const ready=!!this.token&&!!this.data&&now-this.receivedAt<DECISION_TTL;
-    const blocked=ready?[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.outcome(message,now)==='hide').map(({id,title,body,sentAt})=>({id,title,body,sentAt})):[];
+    const blocked=ready?zoneMessages([...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.outcome(message,now)==='hide')).map(({id,title,body,sentAt})=>({id,title,body,sentAt})):[];
     return {bound:!!this.token,ready,blocked};
   }
   takeAudible(now){
@@ -64,24 +65,25 @@ export class FeedPolicyState {
       const action=this.outcome(message,now);if(action==='pending')continue;
       this.pendingSound.delete(message.id);if(['public','allow'].includes(action))audible.push(message);
     }
-    return audible;
+    return zoneMessages(audible);
   }
   emptyMessage(now){
-    if(!this.token)return '等待新的机器人消息';
+    const waiting=isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
+    if(!this.token)return waiting;
     if(!this.data||now-this.receivedAt>=DECISION_TTL)return '等待本方案消息规则校验后显示';
     if(!this.data.desktopEnabled)return '本方案电脑推送已关闭，可在消息设置恢复';
-    const messages=[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])];
+    const messages=[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>zoneMessage(message));
     if(messages.some(message=>this.outcome(message,now)==='pending'))return '等待本方案消息规则校验后显示';
-    return messages.length?'当前消息均已被本方案规则屏蔽':'等待新的机器人消息';
+    return messages.length?'当前消息均已被本方案规则屏蔽':waiting;
   }
 }
 
 export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const state=new FeedPolicyState();let identity='',epoch=0,request=null,expiration=null,lastFetch=0,lastProjection='';
   const token=()=>{if(publicOnly)return '';try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
-  function publish(){
+  function publish(zoneChanged=false){
     const now=Date.now(),projection=state.project(now),text=JSON.stringify(projection),audible=state.takeAudible(now);
-    if(text!==lastProjection||audible.length){lastProjection=text;onChange(projection,{audible,emptyMessage:state.emptyMessage(now)});}
+    if(zoneChanged||text!==lastProjection||audible.length){lastProjection=text;onChange(projection,{audible,emptyMessage:state.emptyMessage(now),zoneChanged});}
     else onChange(null,{audible:[],emptyMessage:state.emptyMessage(now)});
     document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(now)}));
   }
@@ -111,6 +113,12 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
     syncIdentity();publish();if(Date.now()-lastFetch>=1000)void refresh();
   }
   const wake=()=>{syncIdentity();publish();void refresh();};
+  window.addEventListener('radar-bot-zone-change',()=>{
+    // A pending decision belongs to an earlier view, even when it arrives
+    // after the user switches back. Existing messages are always quiet.
+    state.pendingSound.clear();
+    syncIdentity();publish(true);
+  });
   window.addEventListener('storage',event=>{if(!event.key||['radar-settings-token','radar-test-token','radar-rules-revision'].includes(event.key)){if(event.key==='radar-rules-revision')invalidate();wake();}});
   document.addEventListener('radar-profile-changing',()=>{invalidate();syncIdentity();queueMicrotask(wake);});
   document.addEventListener('radar-rules-saved',()=>{invalidate();wake();});

@@ -84,5 +84,45 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
     await page.evaluate(()=>{localStorage.removeItem('radar-settings-token');window.dispatchEvent(new StorageEvent('storage',{key:'radar-settings-token'}));});
     await page.locator('#feed > [data-id="unitree"]').waitFor();assert.equal(await page.locator('#pinned > [data-id="strong"]').count(),1);
     assert.equal(await page.evaluate(()=>window.audioStarts),1);assert.equal(requests.some(request=>request.method==='POST'),false);assert.deepEqual(errors,[]);
+
+    // Real rendered messages, including an open mixed pin, must change section
+    // immediately. A new arrival in the other section is never replayed.
+    const spot=id=>({...makeMessage(id,'ZETA','ordinary',Date.now()+10),title:'ZETA | SS R1 | 盘口差 +1.12%'});
+    source.pinned={...makeMessage('mixed','ZETA','pinned'),title:'强信号聚集｜ZETA｜2组',
+      body:'R1｜SS｜买 BITGET 现货 → 卖 OKX 现货\n净均 +3.00% · ACTIVE 1s\nR2｜FF｜买 GATE → 卖 ASTER\n净均 +1.20% · ACTIVE 2s'};
+    source.messages.push(spot('spot-before-switch'));
+    await page.evaluate(data=>window.deliverFeed(data),source);
+    const pin=page.locator('#pinned > [data-id="mixed"]');
+    await pin.waitFor();
+    assert.equal(await pin.locator('.summary-signals').textContent(),'R2｜FF｜GT→AS｜+1.20%');
+    assert.equal(await page.locator('#feed > [data-id="spot-before-switch"]').count(),0);
+    assert.equal(await page.evaluate(()=>window.audioStarts),1);
+    await pin.click();await page.locator('#message-detail[open]').waitFor();
+    const switchZone=ss=>page.evaluate(ss=>{
+      window.RadarBotZone={isSS:()=>ss};window.dispatchEvent(new Event('radar-bot-zone-change'));
+    },ss);
+    await switchZone(true);
+    await page.locator('#feed > [data-id="spot-before-switch"]').waitFor();
+    assert.equal(await page.locator('#message-detail[open]').count(),0);
+    assert.deepEqual(await ids(),['spot-before-switch']);
+    assert.equal(await pin.locator('.summary-signals').textContent(),'R1｜SS｜BG→OK｜+3.00%');
+    await pin.click();assert.doesNotMatch(await page.locator('#detail-content').innerText(),/ASTER/);
+    await page.locator('#detail-close').click();assert.equal(await page.evaluate(()=>window.audioStarts),1);
+    // Reset the existing 2s sound cooldown before measuring both sides.
+    await page.waitForTimeout(2050);
+    source.messages.push(makeMessage('outside-ff','FUT','ordinary',Date.now()+10));
+    await page.evaluate(data=>window.deliverFeed(data),source);assert.equal(await page.evaluate(()=>window.audioStarts),1);
+    source.messages.push(spot('inside-ss'));await page.evaluate(data=>window.deliverFeed(data),source);
+    await page.locator('#feed > [data-id="inside-ss"]').waitFor();assert.equal(await page.evaluate(()=>window.audioStarts),2);
+    if(width<900)await page.evaluate(()=>{
+      const start=new Event('touchstart',{bubbles:true});Object.defineProperty(start,'touches',{value:[{clientY:100}]});document.querySelector('#board').dispatchEvent(start);
+    });
+    await switchZone(false);
+    assert.equal(await page.locator('#feed > [data-id="outside-ff"]').count(),1,'explicit zone selection repaints even during native scrolling');
+    if(width<900)await page.evaluate(()=>{
+      const end=new Event('touchend',{bubbles:true});Object.defineProperty(end,'touches',{value:[]});document.querySelector('#board').dispatchEvent(end);
+    });
+    assert.equal(await page.locator('#feed > [data-id="inside-ss"]').count(),0);assert.equal(await page.evaluate(()=>window.audioStarts),2);
+    assert.deepEqual(errors,[]);
   });
 });

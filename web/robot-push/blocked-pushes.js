@@ -1,5 +1,6 @@
 // View the current webpage's hidden messages and existing per-code history.
 // Never evaluate rules, resend messages, or change rules from this viewer.
+import {zoneHistoricalRecords} from './feed-zone.js';
 export function blockedRecords(data,channel){
  const rows=channel==='desktop'?data?.history:data?.blockedHistory;
  if(!Array.isArray(rows))throw Error('屏蔽记录暂时无法读取');
@@ -32,11 +33,11 @@ export function createBlockedPushes(toolbar){
  function paint(){
   button.disabled=!identity;button.textContent=webLive?`已屏蔽 ${webLive.length} 条`:'已屏蔽推送';button.title=!identity?'连接自己的推送码后查看':'查看当前网页已屏蔽消息，以及电脑和手机历史记录';
   if(!dialog)return;
-  for(const [channel,b]of Object.entries(dialog.tabs)){b.setAttribute('aria-pressed',String(channel===active));b.textContent=({web:'网页当前',desktop:'电脑历史',mobile:'手机历史'})[channel]+(channel==='web'?(webFrozen?` ${webFrozen.length}`:''):(fresh()?` ${cache[channel].length}`:''));}
+  for(const [channel,b]of Object.entries(dialog.tabs)){b.setAttribute('aria-pressed',String(channel===active));b.textContent=({web:'网页当前',desktop:'电脑历史',mobile:'手机历史'})[channel]+(channel==='web'?(webFrozen?` ${webFrozen.length}`:''):(fresh()?` ${zoneHistoricalRecords(cache[channel]).length}`:''));}
   const ready=active==='web'?webFrozen!==null:fresh();
   dialog.refresh.disabled=loading;dialog.status.textContent=!identity?'请先连接自己的推送码':active==='web'?(ready?`当前网页筛选快照 · 已读取 ${clock(webAt/1000)} · UTC+8`:'等待当前网页规则校验…'):error||(!ready?'正在读取历史记录…':`历史拦截记录 · 已读取 ${clock(received/1000)} · UTC+8`);
   if(!ready){dialog.list.replaceChildren();dialog.signature='';return;}
-  const rows=active==='web'?webFrozen:cache[active],signature=active+'|'+JSON.stringify(rows);if(signature===dialog.signature)return;dialog.signature=signature;
+  const rows=active==='web'?webFrozen:zoneHistoricalRecords(cache[active]),signature=active+'|'+JSON.stringify(rows);if(signature===dialog.signature)return;dialog.signature=signature;
   const content=rows.map(r=>{
    if(active==='web'){
     const article=el('article','rp-blocked-message'),head=el('header');article.dataset.messageId=r.id;
@@ -67,6 +68,7 @@ export function createBlockedPushes(toolbar){
   document.body.append(root);dialog={root,tabs,refresh:reload,status,list,signature:''};close.onclick=()=>root.close();root.addEventListener('close',()=>{root.remove();if(dialog?.root===root){dialog=null;request++;controller?.abort();controller=null;loading=false;}button.focus({preventScroll:true});});requestWeb();paint();root.showModal();close.focus({preventScroll:true});void refresh();
  };
  const wake=()=>{identityCheck();paint();if(!dialog)document.dispatchEvent(new Event('radar-feed-policy-request'));};window.addEventListener('storage',wake);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});document.addEventListener('radar-profile-changing',()=>{clear();paint();queueMicrotask(wake);});
+ window.addEventListener('radar-bot-zone-change',()=>{webLive=null;requestWeb();paint();});
  setInterval(()=>{identityCheck();if(!document.hidden)paint();},1000);
  // The badge uses the feed policy snapshot, not desktop/mobile history. Fetch
  // history only when this viewer opens or its refresh button is pressed.

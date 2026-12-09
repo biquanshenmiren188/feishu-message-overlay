@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
+import {zoneHistoricalRecords} from './feed-zone.js';
 
-const source=fs.readFileSync(new URL('./blocked-pushes.js',import.meta.url),'utf8').replaceAll('export function ','function ');
+const source=fs.readFileSync(new URL('./blocked-pushes.js',import.meta.url),'utf8').replace(/^import .* from '.\/feed-zone.js';$/mu,'').replaceAll('export function ','function ');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(){
  class Element extends EventTarget{
@@ -25,7 +26,7 @@ function fixture(){
   const item={id:auth,channel:'desktop',action:'hide',at:1,coin:auth,reasons:['blocked']};
   return {ok:status===200,status,json:async()=>url.endsWith('/status')?{blockedHistory:[item]}:{history:[item]}};
  };
- const ctx=vm.createContext({document,window,localStorage:{getItem:k=>storage.get(k)||null},fetch,Event,AbortController,setTimeout,clearTimeout,queueMicrotask,setInterval:fn=>{intervals.push(fn);},toolbar});
+ const ctx=vm.createContext({document,window,zoneHistoricalRecords,localStorage:{getItem:k=>storage.get(k)||null},fetch,Event,AbortController,setTimeout,clearTimeout,queueMicrotask,setInterval:fn=>{intervals.push(fn);},toolbar});
  vm.runInContext(source,ctx);const api=vm.runInContext('createBlockedPushes(toolbar)',ctx);
  const nodes=()=>{const all=[];function walk(n){all.push(n);for(const child of n.children)walk(child);}walk(document.body);return all;};
  const find=text=>nodes().find(n=>n.tag==='button'&&n.textContent.startsWith(text));

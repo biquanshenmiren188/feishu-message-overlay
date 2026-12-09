@@ -20,6 +20,7 @@ for(const name of ['chromium','webkit'])test(`${name}: current hidden messages r
   const req=route.request(),u=new URL(req.url());requests.push({method:req.method(),path:u.pathname});if(u.origin!=='https://hidden.test')return route.abort();
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><div class="feed-tools"></div><script type="module" src="/blocked-pushes.js"></script></html>'});
   if(u.pathname.endsWith('/blocked-pushes.js'))return route.fulfill({contentType:'text/javascript',body:source});
+  if(u.pathname.endsWith('/feed-zone.js'))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./feed-zone.js',import.meta.url),'utf8')});
   if(u.pathname.endsWith('/blocked-pushes.css'))return route.fulfill({contentType:'text/css',body:css});
   const entry={id:'ordinary',channel:'desktop',action:'hide',at:1793188800,coin:'UNITREE',rank:'R0',value:'+0.2%',reasons:['币种屏蔽']};
   if(u.pathname.endsWith('/desktop-settings')||u.pathname.endsWith('/status')){
