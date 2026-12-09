@@ -94,9 +94,11 @@ def _cluster_rows(mid,title,body,sent,*,include_spot=False):
     # The observed V2 source adds this fixed window before each route's net
     # value. Keep the value on the immediately following line and require all
     # declared groups; headline percentages and adjacent routes are not values.
-    net_prefix = r'(?:V2收敛[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?'
+    detail='(?:V2收敛|现货盘口价差|短窗强价差)' if include_spot else 'V2收敛'
+    net_prefix = r'(?:'+detail+r'[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?'
     modes='SF|FS|FF|SS' if include_spot else 'SF|FS|FF'
-    blocks = re.findall(r'^\s*R(\d{1,24})(\+?)\s*[|·]\s*('+modes+r')\s*[|·]\s*([^\n]+)\n[ \t]*'+net_prefix+r'净均[ \t]*([+-]?\d+(?:\.\d+)?)[ \t]*%[ \t]*·[ \t]*ACTIVE[^\n]*$', body, re.M | re.I)
+    spread=r'(?:[ \t]*·[ \t]*当前盘口差[ \t]*[+-]?\d+(?:\.\d+)?[ \t]*%)?' if include_spot else ''
+    blocks = re.findall(r'^\s*R(\d{1,24})(\+?)'+spread+r'\s*[|·]\s*('+modes+r')\s*[|·]\s*([^\n]+)\n[ \t]*'+net_prefix+r'净均[ \t]*([+-]?\d+(?:\.\d+)?)[ \t]*%[ \t]*·[ \t]*ACTIVE[^\n]*$', body, re.M | re.I)
     if len(blocks) != int(header[2]):
         return []
     result = []
@@ -167,8 +169,9 @@ def desktop_rows(message, now):
     # signal policy (filtered profiles protect; receive-all stays unchanged).
     strong=re.match(r'^\s*(?:🚨\s*)*强信号聚集\s*[|·]\s*('+COIN+r')(?=\s*(?:[|·]|$))',title,re.I)
     if strong:
-        spot_rows=_cluster_rows(mid,title,body,sent,include_spot=True)
-        if spot_rows:return spot_rows
+        if re.search(r'[|·]\s*SS\s*[|·]',body,re.I):
+            spot_rows=_cluster_rows(mid,title,body,sent,include_spot=True)
+            if spot_rows:return spot_rows
         routes=re.findall(r'^\s*R[^|·\n]*[|·]\s*(SF|FS|FF|SS)\s*[|·]\s*([^\n]+)$',body,re.M|re.I)
         for mode,route in routes:
             direction=DIRECTION.fullmatch(route.strip())

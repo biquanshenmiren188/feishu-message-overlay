@@ -59,7 +59,7 @@ class UnicodeHistoryTests(unittest.TestCase):
         self.assertTrue(self.app.rows(broken,self.now)[0]['invalidSignal'])
 
     def test_ss_in_clusters_and_numbered_dex_records_stays_desktop_only(self):
-        mixed=self.message(title='强信号聚集｜测试币｜2 组同时 ACTIVE',body='R1｜SS｜买 BG 现货 → 卖 OKX 现货\n净均 +0.8% · ACTIVE 1s\nR0｜FF｜买 BYBIT → 卖 GATE\n净均 +0.3% · ACTIVE 2s')
+        mixed=self.message(title='强信号聚集｜测试币｜2 组同时 ACTIVE',body='R1 · 当前盘口差 +1.23%｜SS｜买 BG → 卖 OKX\n现货盘口价差 · 60秒 · 净均 +0.8% · ACTIVE 1s\nR0｜FF｜买 BYBIT → 卖 GATE\n短窗强价差 · 60秒 · 净均 +0.3% · ACTIVE 2s')
         rows=self.app.rows(mixed,self.now)
         self.assertEqual([(r['mode'],r['rank'],r['value']) for r in rows],[('SS','R1','+0.8%'),('FF','R0','+0.3%')]);self.assertTrue(all(r['aggregate'] for r in rows))
         self.assertEqual(parse_messages(mixed,self.now),[])

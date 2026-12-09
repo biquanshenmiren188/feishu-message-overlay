@@ -12,7 +12,7 @@ function headlineMode(title) {
   const index = rankField.test(fields[0]) ? 2 : 1;
   return fields[index]?.match(modeField)?.[1];
 }
-const pinRoute = /^R\d+\+?\s*[|·]\s*(SS|FF|SF|FS|现现|期期|现期|期现)\s*[|·]/iu;
+const pinRoute = /^R\d+\+?(?:\s*·\s*当前盘口差\s*[+−-]?\d+(?:\.\d+)?\s*%)?\s*[|·]\s*(SS|FF|SF|FS|现现|期期|现期|期现)\s*[|·]/iu;
 const pinWarning = /^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])/u;
 const numberedRoute = /^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]/iu;
 function zoneActions(actions, ss) {
