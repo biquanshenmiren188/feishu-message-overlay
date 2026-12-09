@@ -1,4 +1,5 @@
 import {safeUrl} from './feed-color.js?v=20261028-feed1';
+import {zoneMessage,zoneMessages} from './feed-zone.js';
 
 export function historyRows(data){
  if(!data||!Array.isArray(data.messages)||data.messages.length>5)throw Error('置顶历史格式无效');
@@ -21,7 +22,7 @@ export function historySignals(message){
  return rows.join('\n');
 }
 export function visiblePins(current,rows){
- const unique=new Map(rows.map(m=>[m.id,m]));if(current?.title.includes('强信号聚集'))unique.set(current.id,current);
+ const unique=new Map(zoneMessages(rows).map(m=>[m.id,m]));const projected=zoneMessage(current);if(projected?.title.includes('强信号聚集'))unique.set(projected.id,projected);
  return [...unique.values()].sort((a,b)=>Date.parse(b.sentAt)-Date.parse(a.sentAt)).slice(0,5).reverse();
 }
 const token=()=>{try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
@@ -77,6 +78,7 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  for(const name of ['touchstart','touchmove','touchend','touchcancel'])element.addEventListener(name,event=>event.stopPropagation(),{passive:true});
  element.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))return;event.stopPropagation();if(event.target!==element)return;event.preventDefault();const steps={ArrowUp:-40,ArrowDown:40,PageUp:-element.clientHeight,PageDown:element.clientHeight};element.scrollTop=event.key==='Home'?0:event.key==='End'?element.scrollHeight:element.scrollTop+steps[event.key];});
  window.addEventListener('storage',wake);window.addEventListener('focus',wake);
+ window.addEventListener('radar-bot-zone-change',()=>{following=true;render();element.scrollTop=element.scrollHeight;});
  const invalidate=()=>{current=null;clear();lastFetch=0;queueMicrotask(()=>void refresh());};
  document.addEventListener('radar-profile-changing',invalidate);
  document.addEventListener('radar-rules-saved',invalidate);
@@ -85,8 +87,8 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  setInterval(wake,15000);
  queueMicrotask(()=>void refresh());
  return {
-  setCurrent(message){const changed=current?.id!==message?.id||current?.title!==message?.title||current?.body!==message?.body||current?.sentAt!==message?.sentAt;current=message;check();render();if(!lastFetch||(changed&&message&&!rows.some(row=>row.id===message.id&&row.title===message.title&&row.body===message.body&&row.sentAt===message.sentAt)))void refresh();},
-  contains(id){return id===current?.id||rows.some(m=>m.id===id);},
+  setCurrent(message){const changed=current?.id!==message?.id||current?.title!==message?.title||current?.body!==message?.body||current?.sentAt!==message?.sentAt;current=message;check();render();if(!lastFetch||(changed&&message&&!zoneMessages(rows).some(row=>row.id===message.id&&row.title===message.title&&row.body===message.body&&row.sentAt===message.sentAt)))void refresh();},
+  contains(id){return visiblePins(current,rows).some(m=>m.id===id);},
   clear
  };
 }

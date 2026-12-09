@@ -1,0 +1,41 @@
+/* Section navigation sits above both BOT panes, including on narrow screens. */
+.bot-zones {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin: 8px 16px 0;
+  padding: 3px;
+  border: 1px solid #d8e1ec;
+  border-radius: 9px;
+  background: #eaf0f5;
+}
+.bot-zones a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 3px 14px;
+  color: #42556a;
+  border-radius: 6px;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.bot-zones a[aria-current="page"] {
+  background: #fff;
+  color: #075eac;
+  box-shadow: 0 1px 3px #24456929;
+}
+.bot-zones a:focus-visible {
+  outline: 2px solid #146ec3;
+  outline-offset: 1px;
+}
+@media (pointer: coarse) {
+  .bot-zones a { min-height: 44px; }
+}
+@media (max-width: 719px) {
+  .bot-zones { margin-inline: 10px; }
+}

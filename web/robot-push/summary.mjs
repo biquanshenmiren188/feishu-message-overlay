@@ -13,8 +13,8 @@ export function mobileSummary(message) {
   // the message title. Parse those entries only; config blacklists are not coins.
   const dex=[];
   for(const [index,line] of lines.entries()){
-    const entry=line.match(/^\d+[.、)]\s*\[(P\d+\+?)\]\s*\[(期期|现期|期现|FF|SF|FS)\]\s*([^\s|｜]+)\s*[|｜]\s*多\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*[/／]\s*(?:空|借卖)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*$/iu);
-    if(entry)dex.push({index,rank:entry[1].toUpperCase(),mode:({期期:'FF',现期:'SF',期现:'FS'})[entry[2]]??entry[2].toUpperCase(),coin:entry[3],route:abbreviation(entry[4])+'→'+abbreviation(entry[5])});
+    const entry=line.match(/^\d+[.、)]\s*\[(P\d+\+?)\]\s*\[(期期|现期|期现|现现|FF|SF|FS|SS)\]\s*([^\s|｜]+)\s*[|｜]\s*(?:多|买)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*[/／]\s*(?:空|借卖|卖)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*$/iu);
+    if(entry)dex.push({index,rank:entry[1].toUpperCase(),mode:({期期:'FF',现期:'SF',期现:'FS',现现:'SS'})[entry[2]]??entry[2].toUpperCase(),coin:entry[3],route:abbreviation(entry[4])+'→'+abbreviation(entry[5])});
   }
   if(dex.length){
     title=dex.length===1?`${dex[0].coin}｜${dex[0].mode}｜${dex[0].route}｜${dex[0].rank}`:`DEX套利｜${[...new Set(dex.map(x=>x.coin))].join('、')}｜${dex.length}组`;
@@ -40,7 +40,7 @@ export function mobileSummary(message) {
   }
   if(/强信号/u.test(title)){
     for(const [index,line] of lines.entries()){
-      const signal=line.match(/^(R\d+\+?)\s*[｜|]\s*(SF|FS|FF)\s*[｜|]\s*买\s+(\S+)\s*→\s*卖\s+(\S+)/iu);
+      const signal=line.match(/^(R\d+\+?)\s*[｜|]\s*(SF|FS|FF|SS)\s*[｜|]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)/iu);
       if(!signal)continue;
       const next=lines[index+1]??'';
       // Only this route's inline value or its immediate, known-format detail

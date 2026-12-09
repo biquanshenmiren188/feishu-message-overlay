@@ -21,13 +21,15 @@ const DISPLAY_REFRESH_MS=10_000;
 let lastValuesAt=-Infinity;
 const time = value => { const d = new Date(value); return Number.isFinite(+d) ? d.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '—'; };
 function duration(value, now) { const n=Math.max(0,Math.floor((now-Date.parse(value))/1000)); return Number.isFinite(n) ? n>=3600?`${Math.floor(n/3600)}h ${Math.floor(n%3600/60)}m`:n>=60?`${Math.floor(n/60)}m ${n%60}s`:`${n}s` : '—'; }
-function render() {
-  const deferStructure=mobileScrollGate.defer(render);
+function render(zoneChanged=false) {
+  const deferStructure=!zoneChanged && mobileScrollGate.defer(render);
   return preserveCardViewport(board,()=>renderCards(deferStructure));
 }
 function renderCards(deferStructure) {
   if(!deferStructure)clearCardPlaceholders(board);
-  const now=Date.now(), rows=model.tick(now),commitValues=now-lastValuesAt>=DISPLAY_REFRESH_MS;
+  const now=Date.now(),ssZone=globalThis.RadarBotZone?.isSS()===true;
+  const rows=model.tick(now).filter(c=>(String(c.data.strategy||'').trim().toUpperCase()==='SS')===ssZone);
+  const commitValues=now-lastValuesAt>=DISPLAY_REFRESH_MS;
   if(commitValues&&!deferStructure)lastValuesAt=now;
   const healthy=!failed && envelope?.status==='connected' && now-Date.parse(envelope.receivedAt)<20_000 && now-Date.parse(envelope.snapshot?.sampledAt)<20_000 && Date.parse(envelope.receivedAt)<=now+30000 && Date.parse(envelope.snapshot?.sampledAt)<=now+30000;
   const text=healthy ? `同步中 · 源时间 ${time(envelope.snapshot.sampledAt)} · UTC+8${envelope.snapshot.complete?'':' · 数据暂不完整'}` : envelope?.status==='auth_required' ? '接口授权失效 · 后台正在重试' : '正在自动重连 · 旧数据不计入活跃机会';
@@ -56,7 +58,7 @@ function renderCards(deferStructure) {
   }
   if(!deferStructure){
     count.textContent=`${active} ACTIVE`;empty.hidden=shown>0;
-    empty.textContent=healthy?'当前没有活跃机会':'正在连接数据源，恢复后自动显示';
+    empty.textContent=healthy?(ssZone?'SS 专区暂无机会':'常规区暂无机会'):'正在连接数据源，恢复后自动显示';
     cardPolicy.summary(rows);
   }
 }
@@ -64,6 +66,7 @@ const cardPolicy=createCardPolicy(tools,render,{
   preserveViewport:preserveCardViewport,
   renderCard:c=>cardNode(c,radarMatrix(c.data.details?.legs||[],()=>null,Date.now(),c.data.details?.transferWallets||[])),
 });
+window.addEventListener('radar-bot-zone-change',()=>render(true));
 subscribePush('basispulse',{
   data(next){
     envelope=next;failed=false;model.ingest(envelope);
