@@ -13,6 +13,7 @@ function headlineMode(title) {
   return fields[index]?.match(modeField)?.[1];
 }
 const pinRoute = /^R\d+\+?\s*[|·]\s*(SS|FF|SF|FS|现现|期期|现期|期现)\s*[|·]/iu;
+const pinWarning = /^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])/u;
 const numberedRoute = /^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]/iu;
 function zoneActions(actions, ss) {
   return actions?.filter(action => {
@@ -26,7 +27,7 @@ function zoneActions(actions, ss) {
 export function zoneMessage(message, ss = isSSZone()) {
   if (!message) return null;
   const title = clean(message.title);
-  const cluster = /强信号/u.test(title);
+  const cluster = /^(?:🚨\s*)*强信号(?:聚集)?\s*[|·]/u.test(title);
   const namedMode = cluster ? null : headlineMode(title);
   if (namedMode) return isSpot(namedMode) === ss ? message : null;
 
@@ -47,11 +48,15 @@ export function zoneMessage(message, ss = isSSZone()) {
   if (matching.length === blocks.length) return message;
 
   // Mixed batches have aggregate counts/peaks before the first group. Keep
-  // only each selected group's original lines and its associated measurements.
+  // each selected group's original measurements. The strong-signal producer
+  // appends shared notices (and their source links) after the final route.
+  const footer = cluster ? lines.findIndex((line, i) => i > blocks.at(-1).start && pinWarning.test(clean(line))) : -1;
+  const end = footer < 0 ? lines.length : footer;
   const body = [];
   for (let i = 0; i < blocks.length; i++) {
-    if (blocks[i].spot === ss) body.push(...lines.slice(blocks[i].start, blocks[i+1]?.start ?? lines.length));
+    if (blocks[i].spot === ss) body.push(...lines.slice(blocks[i].start, blocks[i+1]?.start ?? end));
   }
+  if (footer >= 0) body.push(...lines.slice(footer));
   return {...message,
     title: cluster ? message.title.replace(/\d+\s*组/u, matching.length+'组') : 'DEX 套利｜'+matching.length+'组',
     body: body.join('\n').trimEnd(),

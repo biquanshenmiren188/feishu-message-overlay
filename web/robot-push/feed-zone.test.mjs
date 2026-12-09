@@ -28,6 +28,22 @@ test('mixed pins retain only matching groups, counts, route links and matching v
   }
   assert.equal(visiblePins(null,[mixed]).length,1);assert.doesNotMatch(visiblePins(null,[mixed])[0].body,/GATE/);
 });
+test('a mixed pin keeps its shared notice and source link in both sections',()=>{
+  const footer='⚠ 警告：交易所钱包维护暂停充值\n官方原文：https://example.invalid/maintenance';
+  const message={...mixed,body:mixed.body+'\n'+footer};
+  for(const ss of [true,false]){
+    const part=zoneMessage(message,ss);
+    assert.ok(part.body.endsWith(footer));
+    assert.equal(part.body.split(footer).length,2);
+    assert.match(mobileSummary(part).risk,/暂停充值/);
+    assert.doesNotMatch(part.body,ss?/\bFF\b|\+1%/:/\bSS\b|\+3%/);
+  }
+});
+test('a normal SS symbol containing 强信号 stays in the SS section',()=>{
+  const message=row('ordinary','强信号币｜SS R1｜盘口差 +1.12%');
+  assert.equal(zoneMessage(message,true),message);
+  assert.equal(zoneMessage(message,false),null);
+});
 test('numbered DEX mixed groups retain only their associated results and links',()=>{
   const message=row('dex','DEX 套利','本轮发现 2 个机会\n1. [P1][现现] SPOT | 买 GATE 现货 / 卖 BYBIT 现货\ntake: 1.2% / 1.1%\n2. [P2][期现] FUT | 多 GATE 永续 / 借卖 OKX 现货\ntake: 2.4% / 2.3%');
   const ss=zoneMessage(message,true);assert.match(ss.title,/1组/);assert.doesNotMatch(ss.body,/2\.4%|FUT/);assert.match(mobileSummary(ss).title,/SPOT｜SS/);

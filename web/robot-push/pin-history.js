@@ -16,7 +16,8 @@ export function historySignals(message){
  for(let i=0;i<lines.length;i++){
   const route=lines[i].match(/^(R\d+\+?)\s*[|｜]\s*(SF|FS|FF|SS)\s*[|｜]\s*买\s+(\S+).*?→\s*卖\s+(\S+)/u);
   if(!route)continue;
-  const value=(lines[i+1]||'').match(/^V2收敛\s*·\s*[1-9]\d*秒\s*·\s*净均\s+([+−-]?\d+(?:\.\d+)?%)/u)?.[1];
+  const value=lines[i].match(/净均\s*([+−-]?\d+(?:\.\d+)?%)/u)?.[1]
+   ??(lines[i+1]||'').match(/^(?:V2收敛\s*·\s*[1-9]\d{0,5}秒\s*·\s*)?净均\s*([+−-]?\d+(?:\.\d+)?%)/u)?.[1];
   rows.push(`${route[1]}｜${route[2]}｜${short(route[3])}→${short(route[4])}${value?'｜'+value:''}`);
  }
  return rows.join('\n');

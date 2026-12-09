@@ -18,6 +18,11 @@ test('history keeps each mixed-window value without borrowing next group',()=>{
  assert.equal(historySignals({body:'R1 | FF | 买 BITGET → 卖 ASTER\nV2收敛 · 60秒 · 净均 +0.23% · ACTIVE 1s\nR0 | SF | 买 GATE → 卖 ASTER\n未知\nR1 | FF | 买 GATE → 卖 OKX\nV2收敛 · 180秒 · 净均 +0.49%'}),'R1｜FF｜BG→AS｜+0.23%\nR0｜SF｜GT→AS\nR1｜FF｜GT→OK｜+0.49%');
 });
 
+test('older and inline net values remain visible after the pin moves into history',()=>{
+ const body='R0｜SS｜买 GATE 现货 → 卖 BITGET 现货\n净均 +0.28% · ACTIVE 1s\nR1｜FF｜买 BYBIT → 卖 ASTER 净均 -0.11%';
+ assert.equal(historySignals({body}),'R0｜SS｜GT→BG｜+0.28%\nR1｜FF｜BY→AS｜-0.11%');
+});
+
 test('blocked latest does not erase five eligible older pins; latest below',()=>{
  const rows=Array.from({length:5},(_,i)=>row(String(i),i));
  assert.deepEqual(visiblePins(null,rows).map(m=>m.id),['0','1','2','3','4']);

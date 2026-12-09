@@ -40,7 +40,11 @@
       if (ss === spot) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
-    if (ss !== previous) window.dispatchEvent(new Event('radar-bot-zone-change'));
+    if (ss !== previous) {
+      // The read-only detail lives outside its card and survives DOM replacement on Back.
+      document.querySelector('dialog.bp-dialog[open]')?.close();
+      window.dispatchEvent(new Event('radar-bot-zone-change'));
+    }
   }
 
   main.before(bar);
