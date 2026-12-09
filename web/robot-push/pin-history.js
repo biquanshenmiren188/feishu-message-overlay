@@ -12,7 +12,7 @@ export function historyRows(data){
 }
 export function historySignals(message){
  const lines=message.body.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),rows=[];
- const short=name=>({GATE:'GT',BITGET:'BG',BINANCE:'BN',BYBIT:'BY',ASTER:'AS',OKX:'OK',HYPERLIQUID:'HY'})[name.toUpperCase()]||name;
+ const short=name=>({GATE:'GT','GATE.IO':'GT',BITGET:'BG',BINANCE:'BN',BYBIT:'BY',ASTER:'AS',OKX:'OK',HYPERLIQUID:'HY',HL:'HY',HY:'HY'})[name.toUpperCase()]||name;
  for(let i=0;i<lines.length;i++){
   const route=lines[i].match(/^(R\d+\+?)(?:\s*·\s*当前盘口差\s*[+−-]?\d+(?:\.\d+)?\s*%)?\s*[|｜]\s*(SF|FS|FF|SS)\s*[|｜]\s*买\s+(\S+).*?→\s*卖\s+(\S+)/u);
   if(!route)continue;
