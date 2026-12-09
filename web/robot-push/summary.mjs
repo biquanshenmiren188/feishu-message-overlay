@@ -40,13 +40,13 @@ export function mobileSummary(message) {
   }
   if(/强信号/u.test(title)){
     for(const [index,line] of lines.entries()){
-      const signal=line.match(/^(R\d+\+?)\s*[｜|]\s*(SF|FS|FF|SS)\s*[｜|]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)/iu);
+      const signal=line.match(/^(R\d+\+?)(?:\s*·\s*当前盘口差\s*[+−-]?\d+(?:\.\d+)?\s*%)?\s*[｜|]\s*(SF|FS|FF|SS)\s*[｜|]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)/iu);
       if(!signal)continue;
       const next=lines[index+1]??'';
       // Only this route's inline value or its immediate, known-format detail
       // line is eligible. Never borrow a headline maximum or another route.
       const value=line.match(/净均\s*([+−-]?\d+(?:\.\d+)?%)/u)?.[1]
-        ??next.match(/^(?:V2收敛[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?净均[ \t]*([+−-]?\d+(?:\.\d+)?%)/u)?.[1];
+        ??next.match(/^(?:(?:V2收敛|现货盘口价差|短窗强价差)[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?净均[ \t]*([+−-]?\d+(?:\.\d+)?%)/u)?.[1];
       signals.push(`${signal[1]}｜${signal[2]}｜${abbreviation(signal[3])}→${abbreviation(signal[4])}${value?'｜'+value:''}`);
     }
     if(signals.length){

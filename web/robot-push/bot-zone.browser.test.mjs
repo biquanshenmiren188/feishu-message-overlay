@@ -61,7 +61,10 @@ for (const [engine,width,height,entry] of [
     const url=new URL(route.request().url());
     if (url.hostname!=='leida.shenmiren.work') return route.abort();
     const pathname=url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname;
-    if (url.pathname.endsWith('/api/pin-history')) return route.fulfill({json:{messages:[],currentId:null}});
+    if (url.pathname.endsWith('/api/pinned-history')) return route.fulfill({json:{messages:[{
+      id:'history-mixed',title:'强信号聚集｜ZETA｜2组',sentAt:'2026-12-09T00:00:00Z',
+      body:'R2 · 当前盘口差 +1.23%｜SS｜买 GATE → 卖 BITGET\n现货盘口价差 · 60秒 · 净均 +0.52% · ACTIVE 3s\nR1｜FF｜买 BYBIT 永续 → 卖 ASTER 永续\n净均 +0.33% · ACTIVE 1s'
+    }],currentId:null}});
     const rel=pathname.replace(/^\/radar\//,'');
     const roots=[process.env.BOT_ZONE_CANDIDATE,process.env.BOT_ZONE_BASELINE,web].filter(Boolean);
     for (const root of roots) {
@@ -77,6 +80,12 @@ for (const [engine,width,height,entry] of [
     const expected=spot?'SS':'FF';
     await page.locator(`.bp-card[data-id="card-${expected}"]`).waitFor();
     await page.locator(`#feed [data-id="ordinary-${expected.toLowerCase()}"]`).waitFor();
+    const pin=page.locator('#pinned [data-id="history-mixed"]');
+    await pin.waitFor();
+    const signals=await pin.locator('.summary-signals').textContent();
+    assert.ok(signals.includes(expected) && !signals.includes(spot?'FF':'SS'),signals);
+    assert.ok(signals.includes(spot?'+0.52%':'+0.33%'),signals);
+    assert.ok(!signals.includes('+1.23%'),signals);
     const cardIds=await page.locator('.bp-board .bp-card').evaluateAll(nodes=>nodes.map(el=>el.dataset.id).sort());
     assert.deepEqual(cardIds,spot?['card-SS']:['card-FF','card-SF']);
     assert.equal(await page.locator('#feed [data-id="ordinary-'+(spot?'ff':'ss')+'"]').count(),0);
@@ -112,5 +121,17 @@ for (const [engine,width,height,entry] of [
   assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'list');
   await page.getByRole('button',{name:'卡片',exact:true}).click();
   assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'cards');
+  if (width<720) {
+    const [historyBottom,cardPaneTop]=await page.evaluate(()=>[
+      document.querySelector('#board').getBoundingClientRect().bottom,
+      document.querySelector('#basis-pane').getBoundingClientRect().top
+    ]);
+    assert.ok(historyBottom<=cardPaneTop+1,'robot history must not overlap card controls');
+  }
+  await page.locator('.bp-board [data-id="card-SS"] [data-action="window"]').click();
+  const detail=page.getByRole('dialog',{name:'时间与窗口'});
+  await detail.waitFor();
+  await page.goBack();await verifyZone(false);
+  assert.equal(await detail.count(),0,'returning to regular must close the previous SS card detail');
   assert.deepEqual(errors,[]);
 });

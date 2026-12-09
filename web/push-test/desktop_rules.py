@@ -147,7 +147,8 @@ class DesktopRules:
                                   or any(r.get('mode')=='custom' for r in advanced.get('exchangeOI',{}).values()))
                         if filtered:reasons.append('信号等级或方向数据无效')
                         continue
-                    check=rule if not row.get('unranked') else dict(rule,min_percent=None,excluded_ranks=[])
+                    check=rule if not row.get('unranked') else dict(rule,min_percent=None,
+                        excluded_ranks=rule['excluded_ranks'] if row.get('mode')=='SS' and row.get('rank') else [])
                     reasons.extend(preferences.exclusion_reasons(row,check))
                 if reasons:action=candidate;break
         if not reasons:return None
@@ -205,9 +206,14 @@ class DesktopRules:
         decisions={}
         for card in self.retained_cards(envelope,now):
             legs=card.get('details',{}).get('legs',[]);mode=card.get('strategy');rows=[]
-            if len(legs)==2 and mode in ('SF','FS','FF'):
+            if len(legs)==2 and mode in ('SF','FS','FF','SS'):
                 residual=card.get('v2Residual') or {};level=residual.get('level');bps=residual.get('bps')
-                rows=[dict(coin=card.get('asset','').split(':')[-1].upper(),mode=mode,buy=EXCHANGES.get(legs[0].get('exchange','').upper(),''),sell=EXCHANGES.get(legs[1].get('exchange','').upper(),''),rank='R'+str(level) if level is not None else '',value=str(bps/100 if type(bps) in (int,float) else 0)+'%',at=now,unranked=level is None or bps is None)]
+                known_bps=type(bps) in (int,float)
+                value=str(bps/100)+'%' if known_bps else '0%'
+                unranked=level is None or bps is None
+                if mode=='SS' and not known_bps:
+                    value='';unranked=True
+                rows=[dict(coin=card.get('asset','').split(':')[-1].upper(),mode=mode,buy=EXCHANGES.get(legs[0].get('exchange','').upper(),''),sell=EXCHANGES.get(legs[1].get('exchange','').upper(),''),rank='R'+str(level) if level is not None else '',value=value,at=now,unranked=unranked)]
                 rows[0]['oiContracts']={side:leg.get('symbol') for side,leg in zip(('left','right'),legs)}
             identity=card.get('pair') or card.get('id','')
             evidence={} if oi_details is not None else None

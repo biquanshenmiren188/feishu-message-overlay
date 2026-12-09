@@ -39,6 +39,35 @@ class DesktopRulesTest(unittest.TestCase):
   self.assertFalse(self.app.status()['connected']);self.assertEqual([h['channel'] for h in self.app.status()['history']],['cards'])
   self.app.web_cards();self.app.evaluate()
   self.assertEqual(len([h for h in self.app.status()['history'] if h['channel']=='cards']),1)
+ def test_ss_cards_follow_existing_rules_when_active_and_retained(self):
+  snapshot=json.loads(self.cards.read_text())['snapshot'];card=snapshot['active'][0]
+  card.update(strategy='SS',v2Residual=dict(level=2,bps=None))
+  for leg in card['details']['legs']:leg.update(spot=True,symbol='BTCUSDT')
+  self.cards.write_text(json.dumps(dict(snapshot=snapshot)))
+  def decision():return self.app.web_cards()['decisions']['pair-one']
+  self.assertEqual(decision(),'allow')
+  self.configure('cards',change=lambda s:s.update(excluded_coins=['BTC']))
+  self.assertEqual(decision(),'hide')
+  self.assertEqual(self.app.evaluate()['cards'],{'pair-one':'hide'})
+  snapshot.update(active=[],retained=[dict(card=card,expiredAt=datetime.now(timezone.utc).isoformat())])
+  self.cards.write_text(json.dumps(dict(snapshot=snapshot)))
+  self.configure('cards',change=lambda s:s.update(excluded_coins=[],excluded_exchanges=['GATE']))
+  self.assertEqual(decision(),'hide')
+  self.configure('cards',change=lambda s:s.update(excluded_exchanges=[],excluded_ranks=['R2']))
+  self.assertEqual(decision(),'hide')
+  def spot_leg(s):
+   s.update(excluded_ranks=[],min_percent=3,excluded_modes=['FF'])
+   s['advanced'].update(globalOI=100,legRules=[dict(exchange='gate',side='right',market='spot',enabled=True)])
+  self.configure('cards',change=spot_leg)
+  self.assertEqual(decision(),'hide')
+  self.configure('cards',change=lambda s:s['advanced']['legRules'][0].update(market='perp'))
+  self.assertEqual(decision(),'allow')
+  card['details']['marketBps']=900
+  card['v2Residual']['bps']=113
+  self.cards.write_text(json.dumps(dict(snapshot=snapshot)))
+  self.assertEqual(decision(),'hide')  # Existing minimum is the R percentage, independent of the spread.
+  self.configure('cards',change=lambda s:s.update(min_percent=1))
+  self.assertEqual(decision(),'allow')
  def test_web_card_source_errors_are_not_empty_successes(self):
   self.cards.write_text('{}')
   with self.assertRaises(ValueError):self.app.web_cards()

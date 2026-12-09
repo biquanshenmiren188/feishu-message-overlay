@@ -80,6 +80,12 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
   await page.getByRole('button',{name:'列表',exact:true}).click();
   await page.evaluate(()=>window.defer=true);
   await select(true);await check(['spot'],1);await inspectHidden('spotHidden');
+  await blocked.click();
+  await select(false);
+  assert.deepEqual(await page.locator('.bp-blocked-list .bp-card').evaluateAll(nodes=>nodes.map(n=>n.dataset.id)),['regularHidden']);
+  await select(true);
+  assert.deepEqual(await page.locator('.bp-blocked-list .bp-card').evaluateAll(nodes=>nodes.map(n=>n.dataset.id)),['spotHidden']);
+  await page.getByRole('button',{name:'关闭已屏蔽卡片'}).click();
   assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'list');
   await page.evaluate(()=>window.defer=false);
   await ingest(1000,packet(1000,[mixed], [{card:spot,expiredAt:iso(1000)}]));

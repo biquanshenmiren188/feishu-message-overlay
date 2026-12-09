@@ -41,6 +41,33 @@ class UnicodeHistoryTests(unittest.TestCase):
             self.assertEqual(self.decision(message),'hide')
         for coin in ('A'*33,'币'*33):self.assertEqual(parse_messages(self.message(coin),self.now),[])
 
+    def test_ss_priced_spot_direction_uses_coin_venues_and_level_without_treating_spread_as_rank_value(self):
+        message=self.message(title='测试币｜SS R12+｜盘口差 +1.28%｜BG→OKX｜等级升级',
+            body='买 BG 现货 0.166 → 卖 OKX 现货 0.168\n当前盘口差 +1.27%\n搬币方向：BG 提币 → OKX 充币')
+        self.assertEqual(parse_messages(message,self.now),[])
+        row,=self.app.rows(message,self.now)
+        self.assertEqual([row[k] for k in ('coin','mode','buy','sell','rank','value')],
+                         ['测试币','SS','BITGET','OKX','R12+',''])
+        self.assertFalse(row.get('invalidSignal'));self.assertTrue(row['unranked'])
+        rule=self.app.data['desktop']['rules']['hide'];rule['min_percent']=99
+        self.assertIsNone(self.decision(message))
+        for field,value in [('excluded_coins','测试币'),('excluded_exchanges','BITGET'),('excluded_ranks','R12')]:
+            rule[field]=[value];self.assertEqual(self.decision(message),'hide');rule[field]=[]
+        rule['advanced']['legRules']=[dict(side='left',market='spot',exchange='bitget',enabled=True)]
+        self.assertEqual(self.decision(message),'hide')
+        broken=dict(message,body=message['body'].replace('BG 现货','BG 永续'))
+        self.assertTrue(self.app.rows(broken,self.now)[0]['invalidSignal'])
+
+    def test_ss_in_clusters_and_numbered_dex_records_stays_desktop_only(self):
+        mixed=self.message(title='强信号聚集｜测试币｜2 组同时 ACTIVE',body='R1 · 当前盘口差 +1.23%｜SS｜买 BG → 卖 OKX\n现货盘口价差 · 60秒 · 净均 +0.8% · ACTIVE 1s\nR0｜FF｜买 BYBIT → 卖 GATE\n短窗强价差 · 60秒 · 净均 +0.3% · ACTIVE 2s')
+        rows=self.app.rows(mixed,self.now)
+        self.assertEqual([(r['mode'],r['rank'],r['value']) for r in rows],[('SS','R1','+0.8%'),('FF','R0','+0.3%')]);self.assertTrue(all(r['aggregate'] for r in rows))
+        self.assertEqual(parse_messages(mixed,self.now),[])
+        dex=self.message(title='DEX 套利',body='1. [P1][现现] TOKEN | 买 BG 现货 / 卖 GT 现货')
+        row,=self.app.rows(dex,self.now)
+        self.assertEqual((row['mode'],row['buy'],row['sell']),('SS','BITGET','GATE'))
+        self.assertEqual(parse_messages(dex,self.now),[])
+
     def test_unicode_min_percent_coin_and_exact_namespace_filters(self):
         row=parse_message(self.message('币安人生'),self.now)
         rule=dict(copy.deepcopy(DEFAULTS),min_percent=1)

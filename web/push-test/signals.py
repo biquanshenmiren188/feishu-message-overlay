@@ -12,6 +12,10 @@ RANK = re.compile(r'(?<![A-Z0-9])R([0-9]{1,24})(?=\s|[+-])(\+(?=\s))?\s*([+-]?\d
 COIN = r'\w[\w.:-]{0,31}'
 TITLE = re.compile(r'^\s*('+COIN+r')\s*[|·]\s*(SF|FS|FF)\b', re.I)
 DIRECTION = re.compile(r'(?:买入|买|做多)\s*([A-Z][A-Z0-9.]*)\s*(现货|永续|合约)?\s*(?:→|->|⇒)\s*(?:卖出|卖|做空)\s*([A-Z][A-Z0-9.]*)\s*(现货|永续|合约)?', re.I)
+SPOT_VENUES = dict(EXCHANGES, BN='BINANCE', BG='BITGET', BY='BYBIT', GT='GATE', AS='ASTER')
+SPOT_TITLE = re.compile(r'^\s*('+COIN+r')\s*[|·]\s*SS(?=\s|[|·]|$)([^|·]*)', re.I)
+SPOT_DIRECTION = re.compile(r'^\s*(?:买入|买)\s+([A-Z][A-Z0-9.]*)\s+现货(?:\s+[\d.,]+(?:[Ee][+-]?\d+)?)?\s*(?:→|->|⇒)'
+                            r'\s*(?:卖出|卖)\s+([A-Z][A-Z0-9.]*)\s+现货(?:\s+[\d.,]+(?:[Ee][+-]?\d+)?)?\s*$', re.I | re.M)
 
 
 def digest(value):
@@ -80,14 +84,21 @@ def parse_messages(message, now, *, max_age=1800):
     if source is None:
         return []
     mid, title, body, sent = source
+    return _cluster_rows(mid,title,body,sent)
+
+
+def _cluster_rows(mid,title,body,sent,*,include_spot=False):
     header = re.fullmatch(r'\s*(?:🚨\s*)*强信号聚集\s*[|·]\s*('+COIN+r')\s*[|·]\s*(\d{1,2})\s*组同时\s+ACTIVE\s*', title, re.I)
     if not header or not 1 <= int(header[2]) <= 50:
         return []
     # The observed V2 source adds this fixed window before each route's net
     # value. Keep the value on the immediately following line and require all
     # declared groups; headline percentages and adjacent routes are not values.
-    net_prefix = r'(?:V2收敛[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?'
-    blocks = re.findall(r'^\s*R(\d{1,24})(\+?)\s*[|·]\s*(SF|FS|FF)\s*[|·]\s*([^\n]+)\n[ \t]*'+net_prefix+r'净均[ \t]*([+-]?\d+(?:\.\d+)?)[ \t]*%[ \t]*·[ \t]*ACTIVE[^\n]*$', body, re.M | re.I)
+    detail='(?:V2收敛|现货盘口价差|短窗强价差)' if include_spot else 'V2收敛'
+    net_prefix = r'(?:'+detail+r'[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?'
+    modes='SF|FS|FF|SS' if include_spot else 'SF|FS|FF'
+    spread=r'(?:[ \t]*·[ \t]*当前盘口差[ \t]*[+-]?\d+(?:\.\d+)?[ \t]*%)?' if include_spot else ''
+    blocks = re.findall(r'^\s*R(\d{1,24})(\+?)'+spread+r'\s*[|·]\s*('+modes+r')\s*[|·]\s*([^\n]+)\n[ \t]*'+net_prefix+r'净均[ \t]*([+-]?\d+(?:\.\d+)?)[ \t]*%[ \t]*·[ \t]*ACTIVE[^\n]*$', body, re.M | re.I)
     if len(blocks) != int(header[2]):
         return []
     result = []
@@ -96,8 +107,10 @@ def parse_messages(message, now, *, max_age=1800):
         if not direction or len(value) > 12:
             return []
         buy, buy_kind, sell, sell_kind = direction.groups()
-        buy, sell, mode = EXCHANGES.get(buy.upper()), EXCHANGES.get(sell.upper()), mode.upper()
-        if not buy or not sell or (buy == sell and mode == 'FF'):
+        mode = mode.upper()
+        venues = SPOT_VENUES if mode=='SS' else EXCHANGES
+        buy, sell = venues.get(buy.upper()), venues.get(sell.upper())
+        if not buy or not sell or (buy == sell and mode in ('FF','SS')):
             return []
         if any(actual and ('S' if actual == '现货' else 'F') != expected
                for actual, expected in zip((buy_kind, sell_kind), mode)):
@@ -126,8 +139,9 @@ def desktop_rows(message, now):
     result=[]
 
     def add(coin,mode,buy,sell,buy_kind='',sell_kind='',**extra):
-        buy,sell=EXCHANGES.get(buy.upper()),EXCHANGES.get(sell.upper())
-        invalid=not buy or not sell or (buy==sell and mode=='FF') or any(
+        venues=SPOT_VENUES if mode=='SS' else EXCHANGES
+        buy,sell=venues.get(buy.upper()),venues.get(sell.upper())
+        invalid=not buy or not sell or (buy==sell and mode in ('FF','SS')) or any(
             kind and ('S' if kind=='现货' else 'F')!=expected
             for kind,expected in zip((buy_kind,sell_kind),mode))
         row=dict(id=mid,coin=coin.upper(),mode=mode,buy=buy or '',sell=sell or '',
@@ -136,6 +150,18 @@ def desktop_rows(message, now):
         if invalid:row['invalidSignal']=True
         result.append(row)
 
+    # Spot/spot ordinary titles provide an R level, followed by a separate
+    # order-book spread. It is never a ranking percentage. Read the explicit
+    # spot legs from the priced direction line, not the later transfer route.
+    spot=SPOT_TITLE.match(title)
+    if spot:
+        rank=re.fullmatch(r'R(\d{1,24})(\+?)',spot[2].strip(),re.I)
+        legs=SPOT_DIRECTION.findall(body)
+        buy,sell=legs[0] if len(legs)==1 else ('','')
+        add(spot[1],'SS',buy,sell,rank='R'+str(int(rank[1]))+rank[2] if rank else '',value='',
+            invalidSignal=rank is None or len(legs)!=1)
+        return result
+
     # A clearly identified strong-signal envelope must not become an unrelated
     # announcement when one route/value is damaged. The strict parser above
     # rejected the whole group, so do not borrow another route's R percentage.
@@ -143,7 +169,10 @@ def desktop_rows(message, now):
     # signal policy (filtered profiles protect; receive-all stays unchanged).
     strong=re.match(r'^\s*(?:🚨\s*)*强信号聚集\s*[|·]\s*('+COIN+r')(?=\s*(?:[|·]|$))',title,re.I)
     if strong:
-        routes=re.findall(r'^\s*R[^|·\n]*[|·]\s*(SF|FS|FF)\s*[|·]\s*([^\n]+)$',body,re.M|re.I)
+        if re.search(r'[|·]\s*SS\s*[|·]',body,re.I):
+            spot_rows=_cluster_rows(mid,title,body,sent,include_spot=True)
+            if spot_rows:return spot_rows
+        routes=re.findall(r'^\s*R[^|·\n]*[|·]\s*(SF|FS|FF|SS)\s*[|·]\s*([^\n]+)$',body,re.M|re.I)
         for mode,route in routes:
             direction=DIRECTION.fullmatch(route.strip())
             if direction:
@@ -161,9 +190,9 @@ def desktop_rows(message, now):
             add(coin,'FF',buy,sell,invalidSignal=buy.upper() not in ('BINANCE','ASTER') or sell.upper() not in ('BINANCE','ASTER'))
         return result
 
-    dex=r'^\s*\d+[.、)]\s*\[P\d+\+?\]\s*\[(期期|现期|期现|FF|SF|FS)\]\s*('+COIN+r')\s*[|·]\s*多\s+([A-Z][A-Z0-9.]*)(?:\s+(现货|合约|永续))?\s*/\s*(?:空|借卖)\s+([A-Z][A-Z0-9.]*)(?:\s+(现货|合约|永续))?\s*$'
+    dex=r'^\s*\d+[.、)]\s*\[P\d+\+?\]\s*\[(期期|现期|期现|现现|FF|SF|FS|SS)\]\s*('+COIN+r')\s*[|·]\s*(?:多|买)\s+([A-Z][A-Z0-9.]*)(?:\s+(现货|合约|永续))?\s*/\s*(?:空|借卖|卖)\s+([A-Z][A-Z0-9.]*)(?:\s+(现货|合约|永续))?\s*$'
     for mode,coin,buy,bk,sell,sk in re.findall(dex,body,re.M|re.I):
-        add(coin,{'期期':'FF','现期':'SF','期现':'FS'}.get(mode,mode.upper()),buy,sell,bk,sk)
+        add(coin,{'期期':'FF','现期':'SF','期现':'FS','现现':'SS'}.get(mode,mode.upper()),buy,sell,bk,sk)
     if result:return result
 
     # Legacy topic titles can carry a normal R value. Preserve it if present;
