@@ -9,7 +9,7 @@ SOURCES = {'tbtc-price': ('alarm-price',), 'tbtc-large-sale': ('alarm-sale',),
 
 
 FUNDS = {'funds-vault': 'stusds-vault', 'funds-refill': 'htx-wbtc', 'funds-withdraw': 'htx-wbtc',
-         'funds-withdraw-closed': 'htx-wbtc'}
+         'funds-withdraw-closed': 'htx-wbtc', 'funds-reserve-balance': 'htx-wbtc'}
 
 def since(rule):
     start = 0.0
