@@ -112,6 +112,7 @@ public partial class MainWindow
         await ReadAsync();
         if(store.Revision!=stableStoreRevision||readingQueue.Length!=0||PinnedCard.Content is not null)throw new InvalidOperationException("Timer-first rule failure left existing private messages visible");
         checks.Add("timer_first_connection_failure_hides_existing_messages_and_pin_without_new_data");
+        await VerifyDesktopZonesAsync(value=>Volatile.Write(ref snapshot,value),cloud,checks);
         await File.WriteAllTextAsync(output,JsonSerializer.Serialize(new{passed=true,checks,regularVisible=displayed.Count,pinnedVisible=PinnedCard.Content is not null,syntheticOnly=true,realCredentialUsed=false}));
         verifyReadingTimer=false;
     }

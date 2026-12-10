@@ -12,7 +12,14 @@ catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 
 function syntheticPush() {
   const ports = [];
-  let serial = 0;
+  let serial = 0, pinned = null;
+  window.zoneSoundStarts = 0;
+  if (window.AudioBufferSourceNode) {
+    const nativeStart = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      nativeStart.apply(this,args);window.zoneSoundStarts++;
+    };
+  }
   const message = (id, strategy, time) => ({
     id, groupId:'ordinary', senderType:'bot', title:`ZETA | ${strategy} R1 | 盘口差 +1.12% | GT→BG`,
     body:'盘口差 +0.54%', sentAt:time, actions:[]
@@ -22,7 +29,7 @@ function syntheticPush() {
     if (channel === 'feed') {
       const messages = [message('ordinary-ff','FF',time),message('ordinary-ss','SS',time)];
       if (serial) messages.push(message('next-ss','SS',time));
-      return {messages,pinned:null,sourceConnected:true,updatedAt:time};
+      return {messages,pinned,sourceConnected:true,updatedAt:time};
     }
     const active = ['FF','SF','SS'].map(strategy => ({
       id:'card-'+strategy, strategy, asset:'ZETA', pair:'pair-'+strategy, enteredAt:time, updatedAt:time,
@@ -45,6 +52,7 @@ function syntheticPush() {
     for (const name of port.channels) queueMicrotask(()=>port.onmessage?.({data:{type:'data',name,data:data(name)}}));
   }
   window.nextZoneSnapshot = () => {serial++;ports.forEach(send);};
+  window.nextZonePin = value => {pinned=value;ports.forEach(send);};
   localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,seconds:5,sound:false}));
 }
 
@@ -97,6 +105,33 @@ for (const [engine,width,height,entry] of [
 
   await page.goto(base+'?source=check');
   await verifyZone(false);
+  if (engine==='chromium' && (width===1512 || width===320)) {
+    await page.locator('#sound').click();
+    await page.waitForFunction(()=>document.querySelector('#sound').dataset.state==='on');
+    const pushPin=async (id,regularRank,regularAge,spotRank,spotAge)=>{
+      const message={id,groupId:'pins',senderType:'bot',title:'🚨 强信号聚集｜ZETA｜2 组同时 ACTIVE',
+        sentAt:new Date().toISOString(),actions:[],body:
+        `R${spotRank} · 当前盘口差 +1.23%｜SS｜买 GATE → 卖 BITGET\n现货盘口价差 · 60秒 · 净均 +0.52% · ACTIVE ${spotAge}\nR${regularRank}｜FF｜买 BYBIT → 卖 ASTER\nV2收敛 · 60秒 · 净均 +0.33% · ACTIVE ${regularAge}`};
+      await page.evaluate(m=>window.nextZonePin(m),message);
+      await page.locator(`#pinned [data-id="${id}"]`).waitFor();
+    };
+    const starts=()=>page.evaluate(()=>window.zoneSoundStarts);
+    await pushPin('first-ss',1,'4m 12s',2,'0s');
+    assert.equal(await starts(),0,'a fresh SS signal with an already-running FF line must stay quiet on regular');
+    await pushPin('regular-upgrade',2,'4m 13s',2,'1s');
+    assert.equal(await starts(),1,'a genuine rank upgrade on the visible route plays');
+    await page.waitForTimeout(2050);
+    await pushPin('only-ss-upgraded',2,'4m 15s',3,'3s');
+    assert.equal(await starts(),1,'a new message ID and an SS upgrade must not replay the old regular route');
+    await ss.click();
+    await pushPin('only-regular-upgraded',3,'4m 16s',3,'4s');
+    assert.equal(await starts(),1,'a regular upgrade stays quiet on SS');
+    await pushPin('both-upgraded',4,'4m 17s',4,'5s');
+    assert.equal(await starts(),2,'both routes upgraded, so the visible SS route plays once');
+    await page.locator('#sound').click();
+    await page.evaluate(()=>window.nextZonePin(null));
+    await general.click();
+  }
   await ss.click();await verifyZone(true);
   const layout=await page.evaluate(()=>({
     screen:document.documentElement.clientWidth,

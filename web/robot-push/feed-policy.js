@@ -1,5 +1,5 @@
 import {FeedStore} from './feed-color.js?v=20261028-feed1';
-import {isSSZone,zoneMessage,zoneMessages} from './feed-zone.js';
+import {isSSZone,PinSoundTracker,zoneMessage,zoneMessages} from './feed-zone.js';
 
 export const DECISION_TTL=10000;
 export function fingerprintText(message){
@@ -15,7 +15,8 @@ export async function fingerprintMessage(message){
 // Keep the public source separately from its visible projection. Removing a row
 // from the projection must not mark it permanently consumed by FeedStore.seen.
 export class FeedPolicyState {
-  constructor(){this.raw=new Map();this.source=new FeedStore();this.hashes=new Map();this.observed=new Set();this.pendingSound=new Set();this.started=false;this.reset('');}
+  constructor(){this.raw=new Map();this.source=new FeedStore();this.hashes=new Map();this.observed=new Set();this.pendingSound=new Set();this.pinSounds=new PinSoundTracker();this.zoneSince=-Infinity;this.started=false;this.reset('');}
+  changeZone(now){this.zoneSince=now;this.pendingSound.clear();}
   reset(token){this.token=token;this.invalidate();}
   invalidate(){this.data=null;this.receivedAt=0;this.pendingSound.clear();}
   ingest(batch,now=Date.now()){
@@ -28,7 +29,10 @@ export class FeedPolicyState {
     for(const message of next.messages)raw.set(message.id,candidates.get(message.id));
     if(next.pinned)raw.set(next.pinned.id,pinned);
     for(const [id,message] of raw){
-      if(this.started&&!this.observed.has(id))this.pendingSound.add(id);
+      if(!this.observed.has(id)){
+        const zones=this.pinSounds.observe(message);
+        if(this.started&&Date.parse(message.sentAt)>=this.zoneSince&&(!zones||zones.has(isSSZone())))this.pendingSound.add(id);
+      }
       this.observed.add(id);
       if(this.hashes.get(id)?.text!==fingerprintText(message))this.hashes.delete(id);
     }
@@ -116,7 +120,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
   window.addEventListener('radar-bot-zone-change',()=>{
     // A pending decision belongs to an earlier view, even when it arrives
     // after the user switches back. Existing messages are always quiet.
-    state.pendingSound.clear();
+    state.changeZone(Date.now());
     syncIdentity();publish(true);
   });
   window.addEventListener('storage',event=>{if(!event.key||['radar-settings-token','radar-test-token','radar-rules-revision'].includes(event.key)){if(event.key==='radar-rules-revision')invalidate();wake();}});
