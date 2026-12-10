@@ -71,7 +71,8 @@ class Store:
                 self.cancel(profile['id'])
                 self.db.execute('UPDATE profiles SET enabled=1,revision=revision+1 WHERE id=?', (profile['id'],))
             self.db.execute("UPDATE events SET status='unknown',error='发送过程中服务重启，结果未知' WHERE status='sending'")
-            self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('funds-vault','funds-refill','funds-withdraw','funds-withdraw-closed')")
+            self.db.executemany("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id=?",
+                                ((rule,) for rule in site_tasks.FUNDS))
             self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale')")
             self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id='tbtc-price' AND json_extract(payload,'$.target') IS NOT NULL")
             self.db.execute("UPDATE events SET status='cancelled',error='服务重启，取消尚未发送的消息' WHERE status='claimed'")
@@ -375,6 +376,9 @@ class Store:
                 valid = False
             if valid and row['rule_id'] in site_tasks.FUNDS:
                 valid = row['profile'] == funds_bark.owner() and row['at'] >= site_tasks.enabled_since(site_tasks.FUNDS[row['rule_id']])
+                if valid and row['rule_id'] == funds_bark.RESERVE_RULE:
+                    valid = self.db.execute('SELECT 1 FROM funds_reserve_alerts WHERE profile=? AND enabled=1 AND changed<=?',
+                                            (row['profile'],row['at'])).fetchone()
                 if valid and row['rule_id'] == 'funds-refill':
                     valid = funds_bark.refill_still_qualifies(self,row['profile'],json.loads(row['payload']))
             elif valid and row['rule_id'] not in site_tasks.SOURCES and row['rule_id'] != 'test':

@@ -14,6 +14,8 @@ LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 
           'funds-withdraw-closed': '火币 WBTC 关闭提现'}
 SWITCH_DEFAULTS = {'funds-refill': True, 'funds-withdraw': True, 'funds-withdraw-closed': False}
 PORTS = {'htx-wbtc': 19165}
+RESERVE_RULE = 'funds-reserve-balance'
+RESERVE_ADDRESS = '0x29065a4c1f2f20d1e263930088890d6f49fe715a'
 
 
 def owner():
@@ -30,6 +32,9 @@ def initialize(store):
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_refill_limits (profile TEXT PRIMARY KEY, units INTEGER NOT NULL)')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_switches (profile TEXT, rule TEXT, enabled INTEGER NOT NULL, changed REAL NOT NULL, PRIMARY KEY(profile,rule))')
         store.db.execute('CREATE TABLE IF NOT EXISTS funds_samples (profile TEXT, source TEXT, state TEXT NOT NULL, PRIMARY KEY(profile,source))')
+        store.db.execute('''CREATE TABLE IF NOT EXISTS funds_reserve_alerts (
+            profile TEXT PRIMARY KEY, enabled INTEGER NOT NULL, units INTEGER, changed REAL NOT NULL,
+            site_since REAL, block INTEGER, block_hash TEXT, above INTEGER)''')
 
 
 def enabled_at(store, profile, rule, at):
@@ -60,6 +65,61 @@ def parse_wbtc(text):
 
 def format_wbtc(units):
     return f'{units // 10**8}.{units % 10**8:08d}'.rstrip('0').rstrip('.')
+
+
+def reserve_settings(store, profile, value):
+    if not isinstance(value, dict) or set(value) != {'enabled', 'thresholdWbtc'} or type(value['enabled']) is not bool:
+        raise ValueError('余额提醒设置无效')
+    threshold = None if value['thresholdWbtc'] == '' else parse_wbtc(value['thresholdWbtc'])
+    if threshold == 0 or (threshold is None and value['enabled']):
+        raise ValueError('请输入大于 0 的调拨库余额阈值')
+    row = store.db.execute('SELECT enabled,units FROM funds_reserve_alerts WHERE profile=?', (profile,)).fetchone()
+    if (value['enabled'], threshold) == (tuple(row) if row else (False, None)):
+        return
+    store.cancel(profile, RESERVE_RULE, '调拨库余额提醒设置已变更')
+    # The next verified balance establishes the baseline; an unchanged save
+    # must preserve an already observed crossing.
+    store.db.execute('INSERT OR REPLACE INTO funds_reserve_alerts (profile,enabled,units,changed) VALUES (?,?,?,?)',
+                     (profile, value['enabled'], threshold, time.time()))
+
+
+def observe_reserve(store, profile, frame, now, since):
+    chain = frame.get('chain')
+    if frame.get('chainError') or not isinstance(chain, dict):
+        return
+    reserve = chain.get('reserve')
+    block, block_hash, checked, timestamp = (chain.get(key) for key in ('block','hash','checked','time'))
+    if (not isinstance(reserve, dict) or reserve.get('address') != RESERVE_ADDRESS
+            or not isinstance(reserve.get('units'), str) or not re.fullmatch(r'[0-9]{1,78}', reserve['units'])
+            or type(block) is not int or not 0 < block <= 2**53 - 1
+            or not isinstance(block_hash, str) or not re.fullmatch(r'0x[0-9a-fA-F]{64}', block_hash)
+            or type(checked) not in (int,float) or not -5 <= now - checked / 1000 <= 120
+            or type(timestamp) not in (int,float) or not -5 <= now - timestamp <= 240 or timestamp < since):
+        return
+    units = int(reserve['units'])
+    block_hash = block_hash.lower()
+    row = store.db.execute('SELECT * FROM funds_reserve_alerts WHERE profile=? AND enabled=1 AND changed<=?',
+                           (profile, checked / 1000)).fetchone()
+    if row is None:
+        return
+    last = row['block']
+    same_period = row['site_since'] == since and last is not None
+    if same_period and (block < last or (block == last and block_hash == row['block_hash'])):
+        return
+    above = units >= row['units']
+    store.db.execute('UPDATE funds_reserve_alerts SET site_since=?, block=?, block_hash=?, above=? WHERE profile=?',
+                     (since, block, block_hash, above, profile))
+    # A replacement canonical block at the same height resets the baseline.
+    if not (same_period and block > last and above and not row['above']):
+        return
+    amount, minimum = format_wbtc(units), format_wbtc(row['units'])
+    clock = datetime.fromtimestamp(timestamp, timezone(timedelta(hours=8))).strftime('%m/%d %H:%M:%S')
+    payload = dict(title=f'火币调拨库余额达到 {minimum} WBTC',
+                   body=f'当前 {amount} WBTC · 提醒阈值 {minimum} WBTC · 区块 #{block} · 北京时间 {clock}',
+                   level='active', group='资金监控', url=URL)
+    devices = store.db.execute('SELECT * FROM devices WHERE profile=?', (profile,)).fetchall()
+    for device in devices or [None]:
+        store.event(profile, RESERVE_RULE, payload, device, now)
 
 
 def refill_still_qualifies(store, profile, payload):
@@ -107,6 +167,8 @@ def settings(store, value=None):
         if isinstance(value, dict) and set(value) == {'minRefillWbtc'}:
             minimum = parse_wbtc(value['minRefillWbtc'])
             store.db.execute('INSERT OR REPLACE INTO funds_refill_limits VALUES (?,?)', (profile,minimum))
+        elif isinstance(value, dict) and set(value) == {'reserveBalance'}:
+            reserve_settings(store,profile,value['reserveBalance'])
         elif isinstance(value, dict) and set(value) == {'rule','mode'}:
             rule, mode = value['rule'], value['mode']
             if not isinstance(rule,str) or rule not in LABELS or mode not in ('active','critical'):
@@ -127,7 +189,10 @@ def settings(store, value=None):
         switches = SWITCH_DEFAULTS.copy()
         for rule, enabled in store.db.execute('SELECT rule,enabled FROM funds_switches WHERE profile=?', (profile,)):
             switches[rule] = bool(enabled)
+        reserve = store.db.execute('SELECT enabled,units FROM funds_reserve_alerts WHERE profile=?', (profile,)).fetchone()
         return {'devices': devices, 'switches': switches,
+                'reserveBalance': {'enabled': bool(reserve and reserve['enabled']),
+                                   'thresholdWbtc': format_wbtc(reserve['units']) if reserve and reserve['units'] is not None else ''},
                 'minRefillWbtc': format_wbtc(refill_limit(store,profile)),
                 'modes': {rule:delivery_mode(store,profile,rule) for rule in LABELS}}
 
@@ -140,6 +205,7 @@ def observe(store, feature, frame, now):
     if not profile or now < since:
         return
     with store.lock, store.db:
+        observe_reserve(store, profile, frame, now, since)
         def advance(source, stamp, state):
             row = store.db.execute('SELECT state FROM funds_samples WHERE profile=? AND source=?', (profile, source)).fetchone()
             previous = json.loads(row[0]) if row else {}

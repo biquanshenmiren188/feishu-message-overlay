@@ -42,6 +42,96 @@ class FundsTests(unittest.TestCase):
     def events(self, rule):
         return [r[0] for r in self.store.db.execute('SELECT profile FROM events WHERE rule_id=?', (rule,))]
 
+    def reserve(self, block, units, *, when=None, address=None, checked=None, hash_value=None, **extra):
+        at = self.now + block if when is None else when
+        value = dict(address=address or funds.RESERVE_ADDRESS, units=units) if units is not None else None
+        chain = dict(block=block, hash=hash_value or '0x'+format(block,'064x'), checked=(at if checked is None else checked)*1000,
+                     time=at, events=[], reserve=value)
+        funds.observe(self.store,'htx-wbtc',dict(chain=chain,**extra),at)
+
+    def set_reserve(self, enabled, threshold, offset=0):
+        with patch('funds_bark.time.time',return_value=self.now+offset):
+            return funds.settings(self.store,{'reserveBalance':{'enabled':enabled,'thresholdWbtc':threshold}})
+
+    def test_reserve_explicit_opt_in_precision_and_owner_scope(self):
+        rule=funds.RESERVE_RULE
+        self.assertEqual(funds.settings(self.store)['reserveBalance'],dict(enabled=False,thresholdWbtc=''))
+        for invalid in ('0','',None,'1.000000001','-1','bad',True,4):
+            with self.assertRaises(ValueError):
+                self.set_reserve(True,invalid)
+        self.reserve(1,'0');self.reserve(2,'100000001')
+        self.assertEqual(self.events(rule),[])
+        self.set_reserve(True,'1.00000001',2)
+        self.reserve(3,'200000000');self.reserve(4,'300000000')
+        self.assertEqual(self.events(rule),[])
+        self.reserve(5,'100000000')
+        self.set_reserve(True,'1.00000001',5)
+        self.reserve(6,'100000001');self.reserve(6,'100000001');self.reserve(7,'200000000')
+        self.assertEqual(self.events(rule),[OWNER,OWNER])
+        payload=json.loads(self.store.db.execute('SELECT payload FROM events WHERE rule_id=? LIMIT 1',(rule,)).fetchone()[0])
+        self.assertIn('1.00000001 WBTC',payload['title'])
+        self.assertIn('#6',payload['body'])
+        self.reserve(8,'100000000')
+        self.reserve(9,'100000002')
+        self.assertEqual(self.events(rule),[OWNER]*4)
+        with patch('time.time',return_value=self.now+10):
+            self.assertTrue(self.store.begin_send(self.store.claim()))
+            event=self.store.claim()
+        self.set_reserve(False,'1.00000001',10)
+        self.assertFalse(self.store.begin_send(event,now=self.now+10))
+        self.assertIsNone(self.store.claim())
+        with patch.dict(os.environ,RADAR_FUNDS_PROFILE='b'*32):
+            self.assertEqual(funds.settings(self.store)['reserveBalance'],dict(enabled=False,thresholdWbtc=''))
+        self.assertEqual(funds.settings(self.store)['reserveBalance'],dict(enabled=False,thresholdWbtc='1.00000001'))
+
+    def test_reserve_restart_recovers_claimed_device_only(self):
+        self.set_reserve(True,'2')
+        self.reserve(1,'100000000')
+        self.reserve(2,'200000000')
+        with patch('time.time',return_value=self.now+3):
+            unsent=self.store.claim()
+            sending=self.store.claim()
+            self.assertTrue(self.store.begin_send(sending))
+            self.store.db.close()
+            reopened=Store(self.root)
+            self.addCleanup(reopened.db.close)
+            funds.initialize(reopened)
+            recovered=reopened.claim()
+            self.assertEqual(recovered['id'],unsent['id'])
+            self.assertTrue(reopened.begin_send(recovered))
+            reopened.finish(recovered,'accepted')
+            self.assertIsNone(reopened.claim())
+            state={row['id']:row['status'] for row in reopened.db.execute('SELECT id,status FROM events')}
+            self.assertEqual(state,{unsent['id']:'accepted',sending['id']:'unknown'})
+
+    def test_reserve_valid_canonical_samples_rearming_and_restart(self):
+        self.set_reserve(True,'2')
+        self.reserve(1,'100000000')
+        for bad in (dict(units=None),dict(units='invalid'),dict(units=True),dict(units='2.0'),
+                    dict(units='300000000',chainError='timeout'),dict(units='300000000',address='0x'+'3'*40),
+                    dict(units='300000000',checked=self.now-130),dict(units='300000000',hash_value='broken')):
+            self.reserve(2,**bad)
+        stale=dict(block=2,hash='0x'+'2'*64,checked=self.now*1000,time=self.now-300,events=[],
+                   reserve=dict(address=funds.RESERVE_ADDRESS,units='300000000'))
+        funds.observe(self.store,'htx-wbtc',dict(chain=stale),self.now)
+        self.assertEqual(self.events(funds.RESERVE_RULE),[])
+        self.reserve(2,'200000000')
+        self.reserve(1,'0',when=self.now+3)
+        self.reserve(2,'0',when=self.now+3)
+        self.store=Store(str(self.root))
+        self.addCleanup(self.store.db.close);funds.initialize(self.store)
+        self.reserve(3,'210000000')
+        self.assertEqual(self.events(funds.RESERVE_RULE),[OWNER]*2)
+        self.reserve(3,'100000000',hash_value='0x'+'a'*64)
+        self.reserve(4,'200000000')
+        self.assertEqual(self.events(funds.RESERVE_RULE),[OWNER]*4)
+        self.set_reserve(True,'3',6)
+        self.reserve(5,'100000000')
+        self.reserve(6,'400000000')
+        self.assertEqual(self.events(funds.RESERVE_RULE),[OWNER]*4)
+        self.reserve(7,'100000000');self.reserve(8,'300000000')
+        self.assertEqual(self.events(funds.RESERVE_RULE),[OWNER]*6)
+
     def test_retired_vault_never_queues_or_delivers(self):
         self.vault(1, 0)
         self.vault(2, 200000 * WAD)
