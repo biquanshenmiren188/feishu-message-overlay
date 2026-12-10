@@ -1,6 +1,7 @@
 /* The BOT and desktop share server-side card decisions, including OI/history. */
 import {openCardManager} from './card-manager.js?v=20261028-feed1';
 import {paintCardOI} from './card-oi.js?v=20261028-2';
+import {botProfileToken as token} from './bot-filters.js';
 export class CardPolicyState {
   constructor(){this.reset('');}
   reset(token){this.token=token;this.data=null;this.receivedAt=0;this.error='';this.access='unknown';}
@@ -35,7 +36,6 @@ export function createCardPolicy(toolbar,render,{renderCard,preserveViewport=(_b
   const blockedButton=document.createElement('button');blockedButton.type='button';blockedButton.className='bp-blocked-button';blockedButton.textContent='已屏蔽 0 张';blockedButton.hidden=true;blockedButton.setAttribute('aria-haspopup','dialog');
   link.target='_blank';link.rel='noopener';group.append(status,blockedButton,link);toolbar.append(group);
   let busy=false,identity='',controller=null,identityRevision=0,latestRows=[],preview=null;
-  const token=()=>{try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
   function syncIdentity(){const next=token();if(next!==identity){identity=next;identityRevision++;controller?.abort();state.reset(next);latestRows=[];if(preview){preview.list.replaceChildren();preview.dialog.close();}}return next;}
   function updatePreview(now){
     if(!preview)return;

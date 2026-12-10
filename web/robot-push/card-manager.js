@@ -1,4 +1,5 @@
 import {notifyRulesChanged} from './rule-events.js?v=20261028-1';
+import {botProfileToken as currentToken} from './bot-filters.js';
 export const CHANNELS=['desktop','mute','cards','mobile'];
 export const NAMES={desktop:'电脑屏蔽',mute:'仅静音',cards:'行情卡片',mobile:'手机推送'};
 export const VENUES=[['all','全部交易所'],['binance','Binance'],['okx','OKX'],['bybit','Bybit'],['bitget','Bitget'],['gate','Gate'],['aster','Aster'],['hyperliquid','Hyperliquid']];
@@ -28,7 +29,6 @@ export function coinChanges(coin,before,rows){
  return [...new Set([...before.keys(),...after.keys()])].filter(k=>(before.get(k)??null)!==(after.get(k)??null)).map(k=>{const [channel,exchange]=k.split('|');return {channel,coin,exchange,before:before.get(k)??null,after:after.get(k)??null};});
 }
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const currentToken=()=>{try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
 let opened=null;
 export function openCardManager(coin,{onSaved=()=>{}}={}){
  if(opened){opened.focus();return;}

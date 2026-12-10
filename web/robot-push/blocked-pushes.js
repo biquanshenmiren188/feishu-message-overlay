@@ -1,6 +1,7 @@
 // View the current webpage's hidden messages and existing per-code history.
 // Never evaluate rules, resend messages, or change rules from this viewer.
 import {zoneHistoricalRecords} from './feed-zone.js';
+import {botProfileToken as token} from './bot-filters.js';
 export function blockedRecords(data,channel){
  const rows=channel==='desktop'?data?.history:data?.blockedHistory;
  if(!Array.isArray(rows))throw Error('屏蔽记录暂时无法读取');
@@ -11,7 +12,6 @@ export function webpageRecords(snapshot){
  const seen=new Set();return snapshot.blocked.filter(r=>r&&typeof r.id==='string'&&r.id.length<=256&&typeof r.title==='string'&&r.title.length<=1024&&typeof r.body==='string'&&r.body.length<=16000&&Number.isFinite(Date.parse(r.sentAt))).filter(r=>{if(seen.has(r.id))return false;seen.add(r.id);return true;}).slice(0,101).map(({id,title,body,sentAt})=>({id,title,body,sentAt})).sort((a,b)=>Date.parse(b.sentAt)-Date.parse(a.sentAt));
 }
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
-const token=()=>{try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
 const clock=value=>Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'时间未记录';
 export function createBlockedPushes(toolbar){
  const style=el('link');style.rel='stylesheet';style.href='/radar/robot-push/blocked-pushes.css?v=20261028-1';document.head.append(style);

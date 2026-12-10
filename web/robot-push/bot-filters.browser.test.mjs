@@ -16,7 +16,7 @@ test('saves pending edits against the original identity through switches, slow r
   const source = await readFile(new URL('./bot-filters.js', import.meta.url), 'utf8');
   const base = {symbol: '', minRank: null, strategies: [], buyExchanges: [], sellExchanges: []};
   const stored = {one: {...base}, two: {...base}};
-  let hold, release, offline = false;
+  let hold, release, holdRead, releaseRead, offline = false;
   await page.route('https://bot.example/**', async route => {
     const {pathname} = new URL(route.request().url());
     if (pathname === '/bot-filters.js')
@@ -31,7 +31,12 @@ test('saves pending edits against the original identity through switches, slow r
         }
         Object.assign(stored[auth], route.request().postDataJSON().changes);
       }
-      return route.fulfill({json: {filters: stored[auth]}});
+      const snapshot = structuredClone(stored[auth]);
+      if (holdRead === auth && route.request().method() === 'GET') {
+        holdRead = null;
+        await new Promise(resolve => { releaseRead = resolve; });
+      }
+      return route.fulfill({json: {filters: snapshot}});
     }
     return route.fulfill({contentType: 'text/html', body: `<main><h1 class="feed-pane-title">机器人推送</h1></main><script type="module">
       import {mountBotFilters,getBotFilters,botFiltersReady} from '/bot-filters.js';
@@ -53,15 +58,22 @@ test('saves pending edits against the original identity through switches, slow r
   await page.waitForFunction(() => window.filtersReady?.());
   const quick = page.getByRole('group', {name:'机器人推送筛选'}), more = quick.getByRole('button',{name:/^更多筛选/});
   const selected = rank => quick.getByRole('button',{name:rank,exact:true,pressed:true});
+  const summary = page.locator('#bot-filter-summary');
+  await quick.getByText('最低等级',{exact:true}).waitFor();
+  assert.equal(await quick.getAttribute('aria-describedby'),'bot-filter-summary');
   await selected('不限').waitFor();
+  assert.match(await summary.textContent(),/^等级不限。/);
   await quick.getByRole('button',{name:'R2+',exact:true}).click();
   await selected('R2+').waitFor();
+  assert.match(await summary.textContent(),/只看 R2 及以上。.*本区消息、卡片和列表.*符合条件的新消息才响/);
   await waitStored('minRank',2);
   assert.equal(await more.getAttribute('aria-expanded'),'false');
   await more.click();
   const panel = page.getByRole('region',{name:'更多筛选条件'});
+  await panel.getByText(/「不限」只清除等级条件/).waitFor();
   await panel.getByLabel('最低 R 等级').fill('12');
   await selected('R12+').waitFor();
+  assert.match(await summary.textContent(),/^只看 R12 及以上。/);
   await panel.getByLabel('最低 R 等级').press('Escape');
   assert.equal(await more.getAttribute('aria-expanded'),'false');
   await selected('R12+').click();
@@ -99,5 +111,25 @@ test('saves pending edits against the original identity through switches, slow r
   offline = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await waitStored('symbol', 'ZETA');
+  await quick.getByRole('button',{name:'不限',exact:true}).click();
+  await waitStored('minRank', null);
+  assert.match(await summary.textContent(),/^等级不限。/);
+  assert.equal(stored.one.symbol, 'ZETA', 'unlimited clears only the rank');
+  assert.match(await more.textContent(),/1$/);
+  await more.click();
+  await panel.getByRole('button',{name:'重置筛选'}).click();
+  await waitStored('symbol','');
+  assert.deepEqual(stored.one, base);
   assert.deepEqual(stored.two, base);
+
+  // Another tab saves R3 after this tab's GET captured the previous value.
+  holdRead = 'one';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const readDeadline = Date.now() + 3000;
+  while (!releaseRead && Date.now() < readDeadline) await new Promise(done => setTimeout(done, 20));
+  assert.ok(releaseRead);
+  stored.one.minRank = 3;
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage',{key:'radar-bot-filters-revision'})));
+  releaseRead();
+  await selected('R3+').waitFor({timeout:3000});
 });

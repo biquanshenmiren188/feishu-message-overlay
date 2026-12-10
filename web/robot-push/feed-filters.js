@@ -70,7 +70,8 @@ export function matchesSignal(signal,f){
 export function matchesBotCard(data,filters){
   if(!filterActive(filters))return true;
   const [buy,sell]=data?.details?.legs??[];
-  return matchesSignal({symbol:String(data?.asset??'').split(':').at(-1),mode:normalizeMode(data?.strategy),rank:data?.v2Residual?.level,buy:buy?.exchange,sell:sell?.exchange},filters);
+  const symbol=String(data?.asset??'').replace(/^(?:name|symbol):[^:]+:/iu,'');
+  return matchesSignal({symbol,mode:normalizeMode(data?.strategy),rank:data?.v2Residual?.level,buy:buy?.exchange,sell:sell?.exchange},filters);
 }
 function parseBlocks(message){
   const title=cleanSignal(message.title),lines=String(message.body??'').split(/\r\n|\r|\n/u),normalized=lines.map(cleanSignal);

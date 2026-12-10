@@ -54,6 +54,11 @@ def patch_runtime(kind, js, assets):
         js = once(js, "function Z(e=null){if(!Ce.defer(", "function Z(e=null,zoneChanged=false){if(zoneChanged||!Ce.defer(")
         js = once(js, "Kt=fn(Gi,{publicOnly:Pt})", "Kt=SSZoneFeedPolicy(Gi,{publicOnly:Pt})")
         js = once(js, "Et=hn({element:Q,renderCard:", "Et=SSZonePinHistory({element:Q,renderCard:")
+        # This entry inlines card policy and management. Both must use the
+        # same signed-in identity as the feed, including explicit sign-out.
+        old_identity = '()=>{try{return localStorage.getItem("radar-settings-token")||localStorage.getItem("radar-test-token")||""}catch{return""}}'
+        for declaration in ("qe=", "E=[],A=null,D="):
+            js = once(js, declaration + old_identity, declaration + "botProfileToken")
     else:
         render = "Nt"
         get_element, context, buffer, opened_at = "y", "U", "ae", "Yn"
@@ -73,6 +78,7 @@ def patch_runtime(kind, js, assets):
                   "function q(anchor=null,zoneChanged=false){\n if(!zoneChanged&&__radarScroll.defer(")
         js = once(js, "/radar/robot-push/feed-policy.js?v=20261028-1", assets["feed-policy.js"])
         js = once(js, "/radar/robot-push/pin-history.js?v=fa450c7c21a3", assets["pin-history.js"])
+        js = once(js, "/radar/robot-push/card-policy.js?v=20261028-feed1", assets["card-policy.js"])
     # Keep the existing first-read, mute, active-zone and cooldown gates.
     # Only the buffer assigned to an eligible sound changes.
     buffer_assignment = f"let n={context}.createBufferSource();n.buffer={buffer},"
@@ -83,7 +89,7 @@ def patch_runtime(kind, js, assets):
               f"createCardViews({board},{tools}),mountCardScale({board},{tools})")
     js = ("import {mountBotSoundSettings,audibleBuffer} from " + json.dumps(assets["bot-audio.js"]) + ";\n"
           "import {mountCardScale} from " + json.dumps(assets["card-scale.js"]) + ";\n"
-          "import {mountBotFilters,getBotFilters,botFiltersReady} from " + json.dumps(assets["bot-filters.js"]) + ";\n"
+          "import {mountBotFilters,getBotFilters,botFiltersReady,botProfileToken} from " + json.dumps(assets["bot-filters.js"]) + ";\n"
           "import {filterActive,matchesBotCard} from " + json.dumps(assets["feed-filters.js"]) + ";\n" + js)
     js += (f'\nmountBotSoundSettings({get_element}("sound"),()=>{context},()=>{buffer},'
            '"./notice.wav?v=20261003m");\n'
@@ -121,7 +127,7 @@ def build(inputs, output):
         return key
 
     names = ["bot-zone.css", "bot-zone.js", "feed-filters.js", "bot-filters.js", "feed-zone.js", "summary.js", "pin-history.js", "feed-policy.js",
-             "blocked-pushes.js", "rank-tones.js", "bot-audio.js", "card-scale.js"]
+             "blocked-pushes.js", "rank-tones.js", "bot-audio.js", "card-scale.js", "card-manager.js", "card-policy.js"]
     for name in names:
         src = (SOURCE/name).read_text(encoding="utf-8")
         # Keep immutable graphs: if a patched module imports another patched

@@ -1,6 +1,6 @@
 // All account decisions and fingerprints use the original feed. These helpers
 // only select what the current BOT section can display or play.
-import {cleanSignal as clean, clusterTitle, messageRanks, numberedRoute, pinRoute, pinWarning, readPinSignal, readSignalHeadline as headline} from './feed-filters.js';
+import {cleanSignal as clean, clusterTitle, matchesSignal, messageRanks, numberedRoute, pinRoute, pinWarning, readPinSignal, readSignalHeadline as headline} from './feed-filters.js';
 export const ordinarySoundRanks = messageRanks;
 export const isSSZone = () => globalThis.window?.RadarBotZone?.isSS() === true;
 
@@ -20,24 +20,29 @@ function activeAge(detail) {
 // Only a new route, changed rank, or new ACTIVE run is a new signal in its zone.
 export class PinSoundTracker {
   #coins=new Map();
-  observe(message) {
+  observe(message, filters) {
     const title=clean(message.title);
     if (!clusterTitle.test(title)) return null;
     const coin=title.split(/[|·]/u)[1]?.trim();
     const lines=String(message.body??'').split(/\r\n|\r|\n/u).map(clean).filter(Boolean);
     const routes=new Map(), modes=new Set();
+    let hasFilteredRoute=false;
     for (let i=0;i<lines.length;i++) {
       const signal=readPinSignal(lines[i],coin);
       if (!signal) continue;
       const spot=isSpot(signal.mode);
       modes.add(spot);
+      if (!matchesSignal(signal,filters)) hasFilteredRoute=true;
       if (!signal.buy || !signal.sell) continue;
       const key=JSON.stringify([signal.mode,signal.buy,signal.sell]);
-      routes.set(key,{...signal,spot,age:activeAge(lines[i+1])});
+      const detail=lines[i+1];
+      const age=activeAge(lines[i]) ?? (detail && !pinRoute.test(detail) && !pinWarning.test(detail) ? activeAge(detail) : null);
+      routes.set(key,{...signal,spot,age});
     }
     if (!coin || !routes.size) return new Map();
     const key=JSON.stringify([message.groupId,coin]),previous=this.#coins.get(key);
-    const time=Date.parse(message.sentAt), changesByZone=new Map(), mixed=modes.size>1;
+    const time=Date.parse(message.sentAt), changesByZone=new Map();
+    const needsAttribution=modes.size>1 || hasFilteredRoute;
     if (previous?.id===message.id) return previous.changesByZone;
     if (previous && previous.time>time) return changesByZone;
     for (const [route,row] of routes) {
@@ -46,7 +51,7 @@ export class PinSoundTracker {
       // snapshot only a just-entered route can be attributed to this arrival.
       const restarted=old && age && old.age && age.seconds+age.precision+5 <
         old.age.seconds+(time-previous.time)/1000;
-      if (previous ? !old || old.rank!==row.rank || restarted : !mixed || age && age.seconds<=5) {
+      if (previous ? !old || old.rank!==row.rank || restarted : !needsAttribution || age && age.seconds<=5) {
         if (!changesByZone.has(row.spot)) changesByZone.set(row.spot,[]);
         changesByZone.get(row.spot).push(row);
       }

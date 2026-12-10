@@ -1,7 +1,7 @@
 import {FeedStore} from './feed-color.js?v=20261028-feed1';
 import {isSSZone,ordinarySoundRanks,PinSoundTracker,zoneMessage,zoneMessages} from './feed-zone.js';
 import {filterBotMessage,filterActive,matchesSignal} from './feed-filters.js';
-import {getBotFilters,botFiltersReady} from './bot-filters.js';
+import {getBotFilters,botFiltersReady,botProfileToken} from './bot-filters.js';
 
 export const DECISION_TTL=10000;
 export function fingerprintText(message){
@@ -34,7 +34,7 @@ export class FeedPolicyState {
     if(next.pinned)raw.set(next.pinned.id,pinned);
     for(const [id,message] of raw){
       if(!this.observed.has(id)){
-        const changesByZone=this.pinSounds.observe(message);
+        const changesByZone=this.pinSounds.observe(message,this.filters);
         if(this.started&&this.filtersReady!==false&&Date.parse(message.sentAt)>=this.zoneSince){
           const changed=changesByZone?.get(isSSZone());
           if(!changesByZone||changed)this.pendingSound.set(id,changed);
@@ -100,7 +100,7 @@ export class FeedPolicyState {
 export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const state=new FeedPolicyState();let identity='',epoch=0,request=null,expiration=null,lastFetch=0,lastProjection='';
   state.setFilters(getBotFilters(),botFiltersReady());
-  const token=()=>{if(publicOnly)return '';try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
+  const token=()=>publicOnly?'':botProfileToken();
   function publish(zoneChanged=false){
     const now=Date.now(),projection=state.project(now),text=JSON.stringify(projection),audible=state.takeAudible(now);
     if(zoneChanged||text!==lastProjection||audible.length){lastProjection=text;onChange(projection,{audible,emptyMessage:state.emptyMessage(now),zoneChanged});}
@@ -144,7 +144,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
     state.changeZone(Date.now());
     syncIdentity();publish(true);
   });
-  window.addEventListener('storage',event=>{if(!event.key||['radar-settings-token','radar-test-token','radar-rules-revision'].includes(event.key)){if(event.key==='radar-rules-revision')invalidate();wake();}});
+  window.addEventListener('storage',event=>{if(!event.key||['radar-settings-token','radar-test-token','radar-settings-signed-out','radar-rules-revision'].includes(event.key)){if(event.key==='radar-rules-revision')invalidate();wake();}});
   document.addEventListener('radar-profile-changing',()=>{invalidate();syncIdentity();queueMicrotask(wake);});
   document.addEventListener('radar-rules-saved',()=>{invalidate();wake();});
   document.addEventListener('radar-feed-policy-request',()=>{syncIdentity();document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(Date.now())}));});

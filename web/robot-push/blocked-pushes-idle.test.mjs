@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import {zoneHistoricalRecords} from './feed-zone.js';
+import {botProfileToken} from './bot-filters.js';
 
-const source=fs.readFileSync(new URL('./blocked-pushes.js',import.meta.url),'utf8').replace(/^import .* from '.\/feed-zone.js';$/mu,'').replaceAll('export function ','function ');
+const source=fs.readFileSync(new URL('./blocked-pushes.js',import.meta.url),'utf8').replace(/^import .* from '.\/feed-zone.js';$/mu,'')
+ .replace("import {botProfileToken as token} from './bot-filters.js';", 'const token='+botProfileToken.toString()+';').replaceAll('export function ','function ');
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(){
  class Element extends EventTarget{

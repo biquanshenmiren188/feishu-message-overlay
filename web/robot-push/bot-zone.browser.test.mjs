@@ -81,9 +81,9 @@ function syntheticPush() {
   }
   window.nextZoneSnapshot = () => {serial++;ports.forEach(send);};
   window.nextZonePin = value => {pinned=value;ports.forEach(send);};
-  window.nextOrdinaryTone = (id,rank,asset='ZETA') => {
-    extraMessages.push({...message(id,'FF',new Date().toISOString()),title:rank
-      ? rank+' +0.51%｜'+asset+'｜FF｜P75 +0.50%｜GT→BG' : '市场公告'});
+  window.nextOrdinaryTone = (id,rank,asset='ZETA',strategy='FF') => {
+    extraMessages.push({...message(id,strategy,new Date().toISOString()),title:rank
+      ? rank+' +0.51%｜'+asset+'｜'+strategy+'｜P75 +0.50%｜GT→BG' : '市场公告'});
     ports.forEach(send);
   };
   localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,seconds:5,sound:false}));
@@ -98,9 +98,14 @@ for (const [engine,width,height,entry] of [
   const context=await browser.newContext({viewport:{width,height},hasTouch:width<1000,isMobile:width<1000,serviceWorkers:'block'});
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await context.addInitScript(syntheticPush);
+  const staleIdentityRequests=[];
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if (url.hostname!=='leida.shenmiren.work') return route.abort();
+    if (url.pathname.startsWith('/radar/push-test/api/') &&
+        route.request().headers().authorization==='Bearer old-device-code') {
+      staleIdentityRequests.push(url.pathname);
+    }
     const pathname=url.pathname.endsWith('/')?url.pathname+'index.html':url.pathname;
     if (url.pathname.endsWith('/api/pinned-history')) return route.fulfill({json:{messages:[{
       id:'history-mixed',title:'强信号聚集｜ZETA｜2组',sentAt:'2026-12-09T00:00:00Z',
@@ -139,14 +144,52 @@ for (const [engine,width,height,entry] of [
   await page.goto(base+'?source=check');
   await verifyZone(false);
   const quick=page.getByRole('group',{name:'机器人推送筛选'});
+  const summary=page.locator('#bot-filter-summary');
+  const more=quick.getByRole('button',{name:/^更多筛选/});
+  const panel=page.getByRole('region',{name:'更多筛选条件'});
   assert.equal(await page.locator('.feed-pane-title + .bot-filter-quick').count(),1);
   assert.equal(await page.locator('.bot-zones .bot-filter-quick').count(),0);
+  assert.ok(await quick.getByText('最低等级',{exact:true}).isVisible());
+  assert.match(await summary.innerText(),/等级不限/);
+  const minimumOne=quick.getByRole('button',{name:'R1+',exact:true});
+  await minimumOne.focus();
+  await minimumOne.press('Enter');
+  assert.equal(await minimumOne.getAttribute('aria-pressed'),'true');
+  assert.match(await summary.innerText(),/R1 及以上/);
+  assert.match(await summary.innerText(),/本区消息、卡片和列表/);
+  assert.match(await summary.innerText(),/开启本页提示音后，只有符合条件的新消息才响/);
+  if (process.env.BOT_ZONE_SCREENSHOTS && [393,1512].includes(width)) {
+    await quick.scrollIntoViewIfNeeded();
+    await page.screenshot({path:path.join(process.env.BOT_ZONE_SCREENSHOTS,'rank-filter-'+width+'.png')});
+  }
+  await more.click();
+  assert.ok(await panel.getByText(/手机系统推送和独立报警/).isVisible());
+  await panel.getByLabel('币种',{exact:true}).fill('ZETA');
+  await panel.getByLabel('买入交易所 GATE',{exact:true}).check();
+  await panel.getByLabel('卖出交易所 BITGET',{exact:true}).check();
+  await panel.getByLabel('策略 SF',{exact:true}).check();
+  await panel.getByLabel('币种',{exact:true}).press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  assert.ok(await more.evaluate(el=>el===document.activeElement));
+  const listView=page.getByRole('button',{name:'列表',exact:true});
+  await listView.click();
+  assert.equal(await page.locator('.bp-board').getAttribute('data-view'),'list');
+  assert.deepEqual(await page.locator('.bp-board .bp-card').evaluateAll(cards=>cards.map(card=>card.dataset.id)),['card-SF']);
+  assert.equal(await page.locator('#feed [data-id="ordinary-ff"]').count(),0);
   await quick.getByRole('button',{name:'R2+',exact:true}).click();
   await page.getByText('暂无符合筛选条件的机会',{exact:true}).waitFor();
   assert.equal(await page.locator('#feed [data-id="ordinary-ff"]').count(),0);
   assert.equal(await page.locator('#pinned [data-id="history-mixed"]').count(),0);
   assert.equal(await quick.getByRole('button',{name:'R2+',exact:true}).getAttribute('aria-pressed'),'true');
   await quick.getByRole('button',{name:'不限',exact:true}).click();
+  await more.click();
+  assert.equal(await panel.getByLabel('币种',{exact:true}).inputValue(),'ZETA','不限只清除等级门槛');
+  assert.ok(await panel.getByLabel('买入交易所 GATE',{exact:true}).isChecked());
+  assert.ok(await panel.getByLabel('卖出交易所 BITGET',{exact:true}).isChecked());
+  assert.ok(await panel.getByLabel('策略 SF',{exact:true}).isChecked());
+  await panel.getByRole('button',{name:'重置筛选'}).click();
+  await more.click();
+  await page.getByRole('button',{name:'卡片',exact:true}).click();
   await verifyZone(false);
   const checkAudio = [1512, 320, 393, 382].includes(width);
   const canMeasureAudio = await page.evaluate(() => Boolean((window.AudioContext || window.webkitAudioContext) && window.AudioBufferSourceNode));
@@ -251,8 +294,6 @@ for (const [engine,width,height,entry] of [
     await ordinary('muted-r1','R1');
     assert.equal(await starts(),6,'manual mute also silences customized R1');
 
-    const more=page.getByRole('button',{name:/^更多筛选/});
-    const panel=page.getByRole('region',{name:'更多筛选条件'});
     async function filterSymbol(symbol) {
       await more.click();
       await panel.getByLabel('币种',{exact:true}).fill(symbol);
@@ -279,7 +320,60 @@ for (const [engine,width,height,entry] of [
     await filterSymbol('');
     await page.locator('#feed [data-id="filtered-again"]').waitFor({state:'attached'});
     assert.equal(await starts(),7,'removing a filter does not replay excluded arrivals');
+
+    // Exercise the quick rank buttons through the actual feed and audio chain.
+    // Wait for each incoming snapshot to be consumed even when it renders no row.
+    async function sendChecked(id,rank,strategy='FF') {
+      await page.evaluate(([id,rank,strategy])=>new Promise(resolve=>{
+        document.addEventListener('radar-feed-policy-snapshot',()=>resolve(),{once:true});
+        window.nextOrdinaryTone(id,rank,'ZETA',strategy);
+      }),[id,rank,strategy]);
+    }
+    await minimumOne.click();
+    await sendChecked('below-r1','R0');
+    await sendChecked('unranked-with-filter',null);
+    await sendChecked('other-zone-r3','R3','SS');
+    for (const id of ['below-r1','unranked-with-filter','other-zone-r3']) {
+      assert.equal(await page.locator('#feed [data-id="'+id+'"]').count(),0);
+    }
+    assert.equal(await starts(),7,'low, unranked and other-zone arrivals are silent');
+    await sendChecked('boundary-r1','R1');
+    assert.equal(await awaitSound(7),r1Wave,'R1+ includes the exact threshold');
+    await ss.click();
+    await page.locator('#feed [data-id="other-zone-r3"]').waitFor({state:'attached'});
+    assert.equal(await starts(),8,'entering the SS section displays history silently');
+    await quick.getByRole('button',{name:'R2+',exact:true}).click();
+    await page.waitForTimeout(2050);
+    await sendChecked('other-zone-r2','R2');
+    await sendChecked('ss-below-r2','R1','SS');
+    assert.equal(await starts(),8,'SS uses the same minimum and stays silent for regular pushes');
+    await sendChecked('ss-boundary-r2','R2','SS');
+    assert.equal(await awaitSound(8),r2Wave,'matching R2 in SS plays the saved R2 sound');
+    await general.click();
+    await page.waitForTimeout(2050);
+    await pushPin('matched-existing-route',2,'4m 25s',2,'3m');
+    const beforePin=await starts();
+    await page.waitForTimeout(2050);
+    const excludedPin={id:'below-rank-pin',groupId:'pins',senderType:'bot',sentAt:new Date().toISOString(),actions:[],
+      title:'强信号聚集｜ZETA｜2组',body:'R2｜FF｜买 BYBIT → 卖 ASTER\n净均 +0.33% · ACTIVE 4m 27s\nR1｜FF｜买 OKX → 卖 GATE\n净均 +0.91% · ACTIVE 0s'};
+    await page.evaluate(m=>window.nextZonePin(m),excludedPin);
+    const activePin=page.locator('#pinned [data-id="below-rank-pin"] .summary-signals');
+    await activePin.waitFor();
+    assert.doesNotMatch(await activePin.textContent(),/R1|\+0\.91%/);
+    assert.equal(await starts(),beforePin,'a new below-threshold route cannot sound via an unchanged qualifying route');
+    // A new coin has no previous pin to compare. Its ACTIVE ages distinguish
+    // the just-triggered R0 from the qualifying route that was already running.
+    const newMarketPin={...excludedPin,id:'new-market-pin',title:'强信号聚集｜FET｜2组',
+      body:'R2｜FF｜买 BYBIT → 卖 ASTER\n净均 +0.33% · ACTIVE 5m\nR0｜FF｜买 OKX → 卖 GATE\n净均 +0.11% · ACTIVE 1s'};
+    await page.evaluate(m=>window.nextZonePin(m),newMarketPin);
+    await page.locator('#pinned [data-id="new-market-pin"]').waitFor();
+    assert.equal(await starts(),beforePin,'first observation cannot ring for an old qualifying route and a new filtered route');
+    const upgrade={...newMarketPin,id:'new-market-upgrade',body:newMarketPin.body.replace('R0｜','R2｜')};
+    await page.evaluate(m=>window.nextZonePin(m),upgrade);
+    assert.equal(await awaitSound(beforePin),r2Wave,'a genuine same-zone upgrade through the threshold sounds once');
     await page.locator('#sound').click();
+    await page.evaluate(()=>window.nextZonePin(null));
+    await quick.getByRole('button',{name:'不限',exact:true}).click();
   }
   await ss.click();await verifyZone(true);
   const layout=await page.evaluate(()=>({
@@ -419,5 +513,15 @@ for (const [engine,width,height,entry] of [
   await page.locator('.bp-board .bp-card').first().waitFor();
   assert.equal(await readout.textContent(),'150%');
   assert.ok(await bigger.isDisabled());
+  // A local fallback can outlive a profile. Signing out always starts the
+  // public feed, including when the PWA boots independently.
+  await page.evaluate(()=>{
+    localStorage.removeItem('radar-settings-token');
+    localStorage.setItem('radar-test-token','old-device-code');
+    localStorage.setItem('radar-settings-signed-out','1');
+  });
+  await page.reload();
+  await verifyZone(false);
+  assert.deepEqual(staleIdentityRequests,[],'signed-out loading must not request filters, history or rules using the previous code');
   assert.deepEqual(errors,[]);
 });

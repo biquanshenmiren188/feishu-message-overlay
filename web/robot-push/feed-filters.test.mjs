@@ -20,6 +20,10 @@ test('ordinary headlines, explicit priced spot legs and card data use the same s
   const spot=message('spot','xyz:ETH｜现现 R2｜盘口差 +1.23%','买入 GATE 现货 1.99 → 卖出 BYBIT 现货 2.01');
   assert.equal(filterBotMessage(spot,{...gate,strategies:['SS'],sellExchanges:['BY']}),spot);
   assert.equal(filterBotMessage(spot,{symbol:'ETH'}),null,'namespace matters');
+  for(const asset of ['xyz:ETH','name:USDT:xyz:ETH','symbol:USDT:xyz:ETH']){
+    assert.ok(matchesBotCard({...card,asset},{symbol:'xyz:ETH'}),asset);
+    assert.equal(matchesBotCard({...card,asset},{symbol:'ETH'}),false,asset);
+  }
   assert.equal(filterBotMessage(message('unranked','通知','BY: R3 高于阈值'),{minRank:0}),null);
 });
 test('mixed same-zone pins retain only coherent matches, own route links and notice; historical snapshots are projected identically',()=>{
@@ -58,4 +62,19 @@ test('same-rank arrivals on hidden routes cannot sound a retained qualifying pin
   state.setFilters({},false);state.ingest({pinned:active('waiting','1s','R8｜FF｜买 BYBIT → 卖 OKX\n净均 +2% · ACTIVE 1s')},now);
   assert.equal(state.project(now).pinned,null);
   state.setFilters({});assert.equal(state.project(now).pinned?.id,'waiting');assert.deepEqual(state.takeAudible(now),[]);
+});
+
+test('a first single-zone cluster only sounds matching activity when a different route is filtered out',()=>{
+  const pin=(id,rank,age)=>message(id,'强信号聚集｜ABC｜2组',
+    'R2｜FF｜买 GATE → 卖 ASTER\n净均 +2% · ACTIVE '+age+'\n'+
+    rank+'｜FF｜买 BYBIT → 卖 OKX\n净均 +1% · ACTIVE 1s');
+  for(const filters of [{minRank:2},{buyExchanges:['GATE']},{sellExchanges:['ASTER']}]){
+    const state=new FeedPolicyState();
+    state.setFilters(filters);state.ingest({messages:[]},now);
+    state.ingest({pinned:pin('stale','R0','15m')},now);
+    assert.match(state.project(now).pinned.body,/买 GATE/u);
+    assert.deepEqual(state.takeAudible(now),[]);
+    state.ingest({pinned:pin('restarted','R0','1s')},now);
+    assert.deepEqual(state.takeAudible(now).map(m=>m.soundRanks),[['R2']]);
+  }
 });

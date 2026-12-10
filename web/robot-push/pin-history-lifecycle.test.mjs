@@ -12,10 +12,10 @@ test('history starts independently, survives feed policy churn, isolates identit
   replaceChildren(...nodes){this.children=nodes;this.scrollHeight=nodes.length*100;},get lastElementChild(){return this.children.at(-1);}});
  Object.defineProperty(element,'lastElementChild',{get(){return this.children.at(-1);}});
  element.parentElement={id:'board',before(node){node.parentElement={id:'board-shell'};}};
- Object.assign(globalThis,{document,window:new EventTarget(),localStorage:{getItem:()=>identity},ResizeObserver:class{observe(){}disconnect(){}},
+ Object.assign(globalThis,{document,window:new EventTarget(),localStorage:{getItem:key=>key==='radar-settings-token'?identity:null},ResizeObserver:class{observe(){}disconnect(){}},
   getComputedStyle:()=>({marginTop:'0',marginBottom:'0'}),setTimeout:(fn,ms)=>{const id=++serial;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>0,
-  fetch:(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}))});
- const settle=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
+  fetch:(url,options)=>url.endsWith('/api/bot-filters')?Promise.resolve({ok:true,json:async()=>({filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}})}):new Promise(resolve=>requests.push({url,options,resolve}))});
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  const messages=Array.from({length:5},(_,n)=>({id:'pin'+n,title:'强信号聚集 | TEST | 3组',body:'原文',sentAt:new Date(1700000000000+n*1000).toISOString(),actions:[]}));
  const reply=(r,data,ok=true)=>r.resolve({ok,json:async()=>data});
  try{
