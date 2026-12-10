@@ -19,6 +19,81 @@ public static class BotMessageZone
     private static readonly Regex NumberedRoute = Pattern(@"^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]");
     private static readonly Regex Notice = Pattern(@"^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])");
     private static readonly Regex Count = Pattern(@"\d+\s*组");
+    private static readonly Regex PinLegs = Pattern(@"[|·]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)");
+    private static readonly Regex Active = Pattern(@"\bACTIVE\s+((?:\d+\s*[dhms]\s*)+)$");
+    private static readonly Regex DurationUnit = Pattern(@"(\d+)\s*([dhms])");
+
+    private readonly record struct Age(double Seconds, int Precision);
+    private static Age? ActiveAge(string? line)
+    {
+        var active = Active.Match(line ?? "");
+        if (!active.Success) return null;
+        double seconds = 0;
+        var precision = 1;
+        foreach (Match part in DurationUnit.Matches(active.Groups[1].Value))
+        {
+            precision = part.Groups[2].Value.ToLowerInvariant() switch { "d" => 86400, "h" => 3600, "m" => 60, _ => 1 };
+            seconds += double.Parse(part.Groups[1].Value, CultureInfo.InvariantCulture) * precision;
+        }
+        return new(seconds, precision);
+    }
+
+    // Mixed cluster snapshots contain retained routes from both sections.
+    // Compare each coin against its own last observation, even if another
+    // coin was pinned in between. Always observe before applying mute rules.
+    public sealed class SoundTracker
+    {
+        private sealed record Route(bool Spot, string Rank, Age? Age);
+        private sealed record Seen(string Id, DateTimeOffset Time, Dictionary<(string,string,string), Route> Routes, HashSet<bool> Zones);
+        private readonly Dictionary<(string,string), Seen> coins = [];
+
+        public bool Observe(IncomingMessage message, bool ssZone)
+        {
+            var title = Clean(message.Card?.Title ?? "");
+            var body = message.Card?.Body ?? message.Text;
+            if (title.Length == 0 || title == "机器人消息")
+                title = Clean(body.Split('\n', 2)[0]);
+            if (!Cluster.IsMatch(title)) return Project(message, ssZone) is not null;
+            var key = (message.SourceId, title.Split(['|','·'], StringSplitOptions.TrimEntries)[1]);
+            coins.TryGetValue(key, out var previous);
+            if (previous?.Id == message.Id) return previous.Zones.Contains(ssZone);
+            if (previous is not null && message.SentAt < previous.Time) return false;
+            var lines = body.ReplaceLineEndings("\n").Split('\n').Select(Clean).Where(line=>line.Length>0).ToArray();
+            var routes = new Dictionary<(string,string,string), Route>();
+            var modes = new HashSet<bool>();
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var signal = PinRoute.Match(lines[i]);
+                if (!signal.Success) continue;
+                var mode = signal.Groups[1].Value.ToUpperInvariant() switch
+                { "现现"=>"SS", "期期"=>"FF", "现期"=>"SF", "期现"=>"FS", var canonical=>canonical };
+                modes.Add(IsSpot(mode));
+                var legs = PinLegs.Match(lines[i]);
+                if (!legs.Success) continue;
+                var rank = Regex.Match(signal.Value, @"^R\d+\+?", RegexOptions.IgnoreCase).Value.ToUpperInvariant();
+                routes[(mode, legs.Groups[1].Value.ToUpperInvariant(), legs.Groups[2].Value.ToUpperInvariant())] =
+                    new(IsSpot(mode), rank, ActiveAge(i + 1 < lines.Length ? lines[i+1] : null));
+            }
+            if (key.Item2.Length == 0 || routes.Count == 0) return false;
+            var mixed = modes.Count > 1;
+            var zones = new HashSet<bool>();
+            foreach (var (route, row) in routes)
+            {
+                if (previous is null)
+                {
+                    if (!mixed || row.Age is {Seconds: <= 5}) zones.Add(row.Spot);
+                    continue;
+                }
+                if (!previous.Routes.TryGetValue(route, out var old) || old.Rank != row.Rank ||
+                    old.Age is { } before && row.Age is { } after &&
+                    after.Seconds + after.Precision + 5 < before.Seconds + (message.SentAt - previous.Time).TotalSeconds)
+                    zones.Add(row.Spot);
+            }
+            coins[key] = new(message.Id, message.SentAt, routes, zones);
+            if (coins.Count > 200) coins.Remove(coins.MinBy(pair=>pair.Value.Time).Key);
+            return zones.Contains(ssZone);
+        }
+    }
 
     private static string Clean(string text)
     {

@@ -35,6 +35,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<IncomingMessage> displayed = [];
     private IncomingMessage[] readingQueue=[];
     private bool spotZone;
+    private DateTimeOffset zoneSelectedAt = DateTimeOffset.MinValue;
+    private BotMessageZone.SoundTracker zoneSound = new();
     private long cloudConnectionRevision;
     private bool focusCloudLatest;
     private string? rangeStart;
@@ -119,6 +121,7 @@ public partial class MainWindow : Window
     {
         generation++; timer.Stop(); opportunityTimer.Stop(); var old = source; source = null;
         opportunityBoard.ResetIdentity();pinnedLatest=null;renderedRevision=-1;
+        zoneSound = new();
         pinnedHoldChats=!exiting && old is OfficialBotSource {State:LinkState.Connected or LinkState.Reconnecting}?new(selectedChats,StringComparer.Ordinal):[];
         selectedChats.Clear(); previousLinkState = null;
         store.Clear(DateTimeOffset.UtcNow); Render(); SetStatus(status);
@@ -174,7 +177,13 @@ public partial class MainWindow : Window
                 if(!selectedChats.SetEquals(cloud.Groups.Keys)){selectedChats=new(cloud.Groups.Keys,StringComparer.Ordinal);reception.Select(selectedChats);renderedRevision=-1;UpdatePinnedChoices();}
                 if(pinnedChatId!=cloud.PinnedGroupId || pinnedLatest?.Id!=cloud.Pinned?.Id)
                 {
-                    cloudPinAdded=cloud.Pinned is { } newPin && newPin.SentAt>cloud.StartedAt && cloud.Rules.SoundMessage(newPin.Id) && BotMessageZone.Project(newPin,spotZone) is not null;
+                    if(cloud.Pinned is { } newPin)
+                    {
+                        foreach(var older in cloud.PinnedHistory.Where(pin=>pin.Id!=newPin.Id && pin.SentAt<=newPin.SentAt).OrderBy(pin=>pin.SentAt))
+                            zoneSound.Observe(older,spotZone);
+                        var hasNewRoute=zoneSound.Observe(newPin,spotZone);
+                        cloudPinAdded=hasNewRoute && newPin.SentAt>cloud.StartedAt && newPin.SentAt>=zoneSelectedAt && cloud.Rules.SoundMessage(newPin.Id);
+                    }
                     pinnedChatId=cloud.PinnedGroupId;pinnedLatest=cloud.Pinned;renderedRevision=-1;UpdatePinnedChoices();
                 }
             }
@@ -184,8 +193,9 @@ public partial class MainWindow : Window
                 try {
                     if(selectedChats.Contains(message.SourceId) && store.Add(message,message.SourceId,DateTimeOffset.UtcNow,latestOnly:message.SourceId==pinnedChatId))
                     {
-                        if((current is not CloudMessageSource cloudMessage || message.SentAt>cloudMessage.StartedAt && cloudMessage.Rules.SoundMessage(message.Id))
-                            && BotMessageZone.Project(message,spotZone) is not null)added=true;
+                        var soundsInZone=zoneSound.Observe(message,spotZone);
+                        if(soundsInZone && message.SentAt>=zoneSelectedAt && (current is not CloudMessageSource cloudMessage ||
+                            message.SentAt>cloudMessage.StartedAt && cloudMessage.Rules.SoundMessage(message.Id)))added=true;
                         acceptedGroups.Add(message.SourceId);
                         if(current.IsRealConnection){realMessages++;lastMessageChatId=message.SourceId;lastAcceptedType=message.MessageType;lastReadable=message.Text.Length>0 && !message.Text.StartsWith("[该消息类型") && !message.Text.StartsWith("[正文格式") && !message.Text.StartsWith("[接口未提供");reception.RecordAccepted(message,true,lastReadable,DateTimeOffset.UtcNow);}
                     }
@@ -219,6 +229,7 @@ public partial class MainWindow : Window
         var next=SpotZone.IsChecked==true;
         if(next==spotZone)return;
         spotZone=next;
+        zoneSelectedAt=DateTimeOffset.UtcNow;
         opportunityBoard.SetZone(spotZone);
         // Both projections of a mixed message deliberately retain its original rule ID.
         displayed.Clear();

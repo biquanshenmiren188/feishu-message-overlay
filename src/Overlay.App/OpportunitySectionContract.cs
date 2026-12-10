@@ -75,6 +75,18 @@ public partial class MainWindow
             await Click("已屏蔽 1");check(Rows().SequenceEqual(["SOL"]),"regular blocked preview excludes hidden SS cards");
             board.Rules=DesktopRuleDecisions.Blocked;board.Update(snapshot,true,now,true);await Layout();
             check(!board.IsShowingBlocked&&board.BlockedCount==0&&Rows().Length==0,"unverified profile hides rows and clears blocked preview");
+            board.SetZone(true,now);
+            board.Rules=DesktopRuleDecisions.Parse(JsonSerializer.SerializeToElement(new
+                {revision=2,desktopEnabled=true,cardsEnabled=false,messages=new{},cards=new{}}));
+            board.ManageRules=_=>Task.FromResult(default(JsonElement));board.Update(snapshot,true,now,true);await Layout();
+            check(board.BlockedCount==3&&board.ActiveCount==0&&Rows().Length==0,"signed paused card policy scopes all three hidden SS snapshots");
+            await Click("已屏蔽 3");
+            check(Descendants<TextBlock>(board).Any(label=>label.Text=="已屏蔽 · 已失效")&&
+                Descendants<Button>(board).Where(b=>Equals(b.Content,"管理")).Count(b=>b.IsEnabled)==3,"paused verified profile can manage snapshots and sees expired marker");
+            board.Rules=DesktopRuleDecisions.Empty;board.ManageRules=null;board.Update(snapshot,true,now,true);await Layout();
+            check(!board.IsShowingBlocked&&board.BlockedCount==0&&Rows().Length==3&&
+                !Descendants<Button>(board).Any(b=>Equals(b.Content,"管理")&&b.IsEnabled),"unbound view restores public SS rows without access to profile actions");
+            board.SetZone(false,now);
             board.Rules=rules;board.SetZone(true,now.AddSeconds(31));await Layout();
             check(Rows().SequenceEqual(["FET"])&&board.ActiveCount==0,"expired retained cards leave list and stale cards are never active");
             board.ResetIdentity();await Layout();

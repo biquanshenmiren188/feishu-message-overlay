@@ -141,10 +141,13 @@ internal sealed class OpportunityBoard : DockPanel
         IsListView=list;Render(now??DateTimeOffset.UtcNow,true,true);ListViewChanged?.Invoke();
     }
     private static Button ToolbarButton(string caption)=>new(){Content=caption,FontSize=11,MinHeight=21,Height=21,Padding=new Thickness(6,0,6,0),Margin=new Thickness(1,0,1,0)};
+    private static readonly Brush SelectedModeInk=Brush("#125DAC"),OtherModeInk=Brush("#465666");
     private void UpdateToolbar()
     {
         heading.Text=(IsSSZone?"SS 现货":"常规")+" · "+ActiveCount+" ACTIVE";
         cardMode.IsEnabled=IsListView;listMode.IsEnabled=!IsListView;
+        cardMode.FontWeight=IsListView?FontWeights.Normal:FontWeights.Bold;cardMode.Foreground=IsListView?OtherModeInk:SelectedModeInk;
+        listMode.FontWeight=IsListView?FontWeights.Bold:FontWeights.Normal;listMode.Foreground=IsListView?SelectedModeInk:OtherModeInk;
         blockedMode.Content=IsShowingBlocked?"返回卡片":"已屏蔽 "+BlockedCount;
         blockedMode.IsEnabled=IsShowingBlocked||BlockedCount>0;
         blockedMode.ToolTip=IsShowingBlocked?"返回本区可见卡片":"查看本区被当前卡片规则屏蔽的快照";
@@ -247,8 +250,8 @@ internal sealed class OpportunityBoard : DockPanel
     }
     private string StatusText(OpportunityModel.Entry entry,DateTimeOffset now)
     {
-        if(IsShowingBlocked)return "已屏蔽 · 快照";
         var state=Model.State(entry,now);var data=entry.Data;
+        if(IsShowingBlocked)return state=="ACTIVE"?"已屏蔽 · 快照":"已屏蔽 · "+state;
         var age=Math.Max(0,(int)(now-OpportunityModel.Date(data,"enteredAt")).TotalSeconds);
         return (state=="ACTIVE"?"● ACTIVE "+age+"s":state)+" · "+(OpportunityModel.Text(data,"trigger")=="v2_price_window"?"V2收敛":OpportunityModel.Text(data,"trigger"));
     }
@@ -266,7 +269,7 @@ internal sealed class OpportunityBoard : DockPanel
         var stack=new StackPanel();
         var title=new Grid{Margin=new Thickness(0,0,0,3)};title.ColumnDefinitions.Add(new());title.ColumnDefinitions.Add(new(){Width=GridLength.Auto});title.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         var name=Label("",13,true);name.Inlines.Add(new System.Windows.Documents.Run(OpportunityModel.Asset(data)));var strategyBadge=new Border{Child=Label(OpportunityModel.Text(data,"strategy"),8,color:"#476371"),Background=Brush("#E9EDEB"),Margin=new Thickness(3,0,0,0),Padding=new Thickness(1),VerticalAlignment=VerticalAlignment.Center};name.Inlines.Add(new System.Windows.Documents.InlineUIContainer(strategyBadge){BaselineAlignment=BaselineAlignment.Center});title.Children.Add(name);
-        var status=Label(StatusText(entry,now),8,true,state=="ACTIVE"?"#28765B":"#A16910");ages.Add((new(status),entry));status.VerticalAlignment=VerticalAlignment.Center;status.Margin=new Thickness(3,0,4,0);Grid.SetColumn(status,1);title.Children.Add(status);
+        var status=Label(StatusText(entry,now),8,true,state=="ACTIVE"&&!IsShowingBlocked?"#28765B":"#A16910");ages.Add((new(status),entry));status.VerticalAlignment=VerticalAlignment.Center;status.Margin=new Thickness(3,0,4,0);Grid.SetColumn(status,1);title.Children.Add(status);
         var badge=new Border{Child=Label($"R{(level?.ToString(CultureInfo.InvariantCulture)??"—")} {OpportunityModel.Percent(OpportunityModel.Number(residual,"bps"))}",10,true,rankText),Background=Brush("#F7F9FB"),BorderBrush=Brush(rankText),BorderThickness=new Thickness(.7),CornerRadius=new CornerRadius(4),Padding=new Thickness(3,1,3,1)};Grid.SetColumn(badge,2);title.Children.Add(badge);stack.Children.Add(title);
         var legs=OpportunityModel.Array(detail,"legs",2);
         if(IsListView)BuildListFigures(stack,legs,detail);

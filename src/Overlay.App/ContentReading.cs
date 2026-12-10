@@ -74,7 +74,7 @@ public partial class MainWindow
     {
         if(PinnedCard.ActualHeight<=0)return;
         var limit=availableHeight??Math.Max(MinHeight,ActualHeight);
-        var height=Math.Min(PinnedCard.ActualHeight,Math.Min(240,Math.Max(32,(limit-40)*.4)));
+        var height=Math.Min(PinnedCard.ActualHeight,Math.Min(240,Math.Max(32,(limit-40-Root.RowDefinitions[1].ActualHeight)*.4)));
         if(Math.Abs(PinnedArea.MaxHeight-height)<.1)return;
         var following=PinnedArea.ScrollableHeight-PinnedArea.VerticalOffset<=2;
         PinnedArea.MaxHeight=height;
@@ -102,8 +102,8 @@ public partial class MainWindow
             finally{fittingWindow=false;}
         }
         UpdateLayout();
-        fitRequiredHeight=MessageScroll.ExtentHeight+PinnedArea.ActualHeight+40;fitAvailableHeight=limit;
-        fitStatus=displayed.Count==0 && pinnedLatest is null?"empty":MessageScroll.ScrollableHeight>.5||PinnedArea.ScrollableHeight>.5?"scrollable_at_preferred_size":"fully_fitted";
+        fitRequiredHeight=MessageScroll.ExtentHeight+PinnedArea.ActualHeight+40+Root.RowDefinitions[1].ActualHeight;fitAvailableHeight=limit;
+        fitStatus=displayed.Count==0 && PinnedCard.Content is null?"empty":MessageScroll.ScrollableHeight>.5||PinnedArea.ScrollableHeight>.5?"scrollable_at_preferred_size":"fully_fitted";
         FontScale.ToolTip=$"字号 {preferred:0.#}；消息连续显示，超出窗口可滚动查看。";
     }
     private double CurrentBottomRemaining()

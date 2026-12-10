@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {zoneMessage,zoneHistoricalRecords} from './feed-zone.js';
+import {zoneMessage,zoneHistoricalRecords,PinSoundTracker} from './feed-zone.js';
 import {visiblePins,historySignals} from './pin-history.js';
 import {mobileSummary} from './summary.js';
 import {FeedPolicyState,fingerprintMessage,fingerprintText} from './feed-policy.js';
@@ -56,6 +56,30 @@ test('numbered DEX mixed groups retain only their associated results and links',
   const message=row('dex','DEX 套利','本轮发现 2 个机会\n1. [P1][现现] SPOT | 买 GATE 现货 / 卖 BYBIT 现货\ntake: 1.2% / 1.1%\n2. [P2][期现] FUT | 多 GATE 永续 / 借卖 OKX 现货\ntake: 2.4% / 2.3%');
   const ss=zoneMessage(message,true);assert.match(ss.title,/1组/);assert.doesNotMatch(ss.body,/2\.4%|FUT/);assert.match(mobileSummary(ss).title,/SPOT｜SS/);
   assert.doesNotMatch(zoneMessage(message,false).body,/1\.2%|SPOT/);
+});
+test('per-coin mixed sound follows route arrivals, ranks and ACTIVE restarts',()=>{
+  const tracker=new PinSoundTracker();
+  const pin=(id,t,coin,fRank,fAge,sRank,sAge)=>({...mixed,id,title:`强信号聚集｜${coin}｜2组`,
+    sentAt:new Date(stamp+t*1000).toISOString(),
+    body:`R${fRank}｜FF｜买 BITGET → 卖 OKX\nV2收敛 · 60秒 · 净均 +0.50% · ACTIVE ${fAge}\nR${sRank} · 当前盘口差 +2.05%｜SS｜买 BINANCE → 卖 OKX\n现货盘口价差 · 60秒 · 净均 +2.38% · ACTIVE ${sAge}`});
+  assert.deepEqual(tracker.observe(pin('a',0,'KAT',1,'4m 12s',2,'0s')),new Set([true]));
+  assert.deepEqual(tracker.observe(pin('b',1,'ZETA',1,'1s',1,'2s')),new Set([false,true]));
+  assert.deepEqual(tracker.observe(pin('c',60,'KAT',1,'5m 12s',4,'1m 0s')),new Set([true]));
+  assert.deepEqual(tracker.observe(pin('d',120,'KAT',1,'1s',4,'2m 0s')),new Set([false]));
+  assert.deepEqual(tracker.observe(pin('e',121,'KAT',2,'2s',5,'2m 1s')),new Set([false,true]));
+  assert.deepEqual(tracker.observe(pin('f',122,'KAT',2,'3s',5,'2m 2s')),new Set());
+  const malformed=pin('g',150,'NEW',1,'4m',3,'0s');
+  malformed.body=malformed.body.replace('买 BINANCE → 卖 OKX','交易所待核对');
+  assert.deepEqual(tracker.observe(malformed),new Set(),'bad SS legs do not turn a retained FF leg into a new single-zone alert');
+  assert.deepEqual(tracker.observe({...malformed,body:'等待完整路线'}),new Set());
+});
+test('first poll after a section switch does not sound messages sent before the switch',()=>{
+  const state=new FeedPolicyState();state.ingest({messages:[]},stamp);state.changeZone(stamp+500);
+  const old=row('delayed','A｜FF｜新消息');
+  const fresh={...old,id:'fresh',sentAt:new Date(stamp+501).toISOString()};
+  state.ingest({messages:[old,fresh]},stamp+1000);
+  assert.deepEqual(state.takeAudible(stamp+1000).map(m=>m.id),['fresh']);
+  assert.deepEqual(state.project(stamp+1000).messages.map(m=>m.id),['delayed','fresh']);
 });
 test('raw rule proof precedes section selection; invisible arrivals are never replayed on switch',async()=>{
   let ss=false;

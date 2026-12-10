@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Overlay.Core;
@@ -85,7 +86,7 @@ public partial class MainWindow
             if (root is TextBlock text)
             {
                 if (text.IsVisible)
-                    yield return MessageText.GetContent(text) is { Length: > 0 } content ? content : text.Text;
+                    yield return new TextRange(text.ContentStart, text.ContentEnd).Text;
                 yield break;
             }
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -199,5 +200,62 @@ public partial class MainWindow
             (PinnedCard.Content as IncomingMessage)?.Id == Id("audible-regular-pin"), "allowed regular batch should request one sound");
         checks.Add("wpf_inactive_zone_fresh_ordinary_and_pin_silent_in_both_directions");
         checks.Add("wpf_active_zone_new_allowed_batch_requests_one_sound_in_each_zone_muted_and_hidden_stay_quiet");
+
+        var beforeEnteringSpot = DateTimeOffset.UtcNow.AddMilliseconds(-50);
+        await Select(SpotZone, RegularZone);
+        await Task.Delay(2100);
+        newRows.Add(Row("delayed-spot", normal, spotTitle, "盘口差 +1.01%", 0, beforeEnteringSpot));
+        currentPin = Row("delayed-spot-pin", pins, spotTitle, "盘口差 +1.01%", 0, beforeEnteringSpot);
+        await ApplySnapshot(507);
+        Require(soundRequests == sounds + 2 && readingQueue.Any(row => row.Id == Id("delayed-spot")) &&
+            (PinnedCard.Content as IncomingMessage)?.Id == Id("delayed-spot-pin"), "late delivery of a pre-switch message or pin replayed sound");
+        await Select(RegularZone, SpotZone);
+        checks.Add("wpf_delayed_ordinary_and_pin_sent_before_entering_zone_display_without_sound");
+
+        string ClusterBody(string ffAge, string? spotExchange = null, string regularExchange = "BINANCE", string spotAge = "2s", int regularRank = 2)
+        {
+            var text = $"R{regularRank}｜FF｜买 {regularExchange} 永续 → 卖 BYBIT 永续\nV2收敛 · 60秒 · 净均 +0.55% · ACTIVE {ffAge}";
+            return spotExchange == null ? text : text + $"\nR3 · 当前盘口差 +1.23%｜SS｜买 {spotExchange} 现货 → 卖 BITGET 现货\n现货盘口价差 · 60秒 · 净均 +1.19% · ACTIVE {spotAge}";
+        }
+        object StrongPin(string name, string body, int groups = 2, bool old = false, string coin = "MIXED") =>
+            Row(name, pins, $"🚨 强信号聚集｜{coin}｜{groups}组同时 ACTIVE", body, 0,
+                old ? cloud.StartedAt.AddSeconds(-5) : DateTimeOffset.UtcNow);
+
+        var clusterSounds = soundRequests;
+        currentPin = StrongPin("old-ff", ClusterBody("4m"), 1, old: true);
+        await ApplySnapshot(508);
+        await Task.Delay(2100);
+        currentPin = StrongPin("only-ss-added", ClusterBody("5m", "GATE"));
+        await ApplySnapshot(509);
+        Require(soundRequests == clusterSounds && (PinnedCard.Content as IncomingMessage)?.Id == Id("only-ss-added"),
+            "retained regular leg in a new mixed pin sounded when only the SS leg was added");
+
+        currentPin = StrongPin("both-new-in-regular", ClusterBody("2s", "BYBIT", regularExchange: "OKX"));
+        await ApplySnapshot(510);
+        clusterSounds++;
+        Require(soundRequests == clusterSounds, "new regular leg of a mixed pin should sound in regular zone");
+        await Select(SpotZone, RegularZone);
+        Require(soundRequests == clusterSounds, "switching to existing mixed pin replayed sound");
+        await Task.Delay(2100);
+        currentPin = StrongPin("only-regular-added", ClusterBody("2s", "BYBIT", regularExchange: "GATE", spotAge: "4m"));
+        await ApplySnapshot(511);
+        Require(soundRequests == clusterSounds && (PinnedCard.Content as IncomingMessage)?.Id == Id("only-regular-added"),
+            "retained SS leg in a new mixed pin sounded when only the regular leg was added");
+        currentPin = StrongPin("both-new-in-ss", ClusterBody("2s", "OKX", regularExchange: "ASTER"));
+        await ApplySnapshot(512);
+        Require(soundRequests == clusterSounds + 1, "new SS leg of a mixed pin should sound in SS zone");
+        await Select(RegularZone, SpotZone);
+        Require(soundRequests == clusterSounds + 1, "mixed history replayed sound");
+        checks.Add("wpf_new_mixed_pin_id_with_only_opposite_zone_new_and_existing_leg_aging_is_silent_both_ways");
+        checks.Add("wpf_mixed_pin_with_two_genuinely_new_routes_sounds_for_current_zone_both_ways");
+        await Task.Delay(2100);
+        currentPin = StrongPin("regular-upgrade", ClusterBody("2m", "OKX", regularExchange: "ASTER", spotAge: "2m", regularRank: 3));
+        await ApplySnapshot(513);
+        Require(soundRequests == clusterSounds + 2, "existing regular route upgrading R2 to R3 should sound");
+        await Task.Delay(2100);
+        currentPin = StrongPin("first-of-coin-ss-new", ClusterBody("4m", "GATE", spotAge: "0s"), coin: "UNSEEN");
+        await ApplySnapshot(514);
+        Require(soundRequests == clusterSounds + 2, "first observed mixed pin on another coin notified regular for an old leg while SS just started");
+        checks.Add("wpf_same_route_rank_upgrade_sounds_and_first_seen_mixed_pin_ignores_old_leg_when_only_ss_is_fresh");
     }
 }

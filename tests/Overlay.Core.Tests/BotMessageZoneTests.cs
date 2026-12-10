@@ -47,6 +47,23 @@ internal static class BotMessageZoneTests
             && original.Card!.Body == pin && original.Card.Buttons.Count == 3, "投影保留消息身份、时间和格式，原始数据可再次切区");
         check(CompactMessage.From(a.Title, a.Body).Signals == "R3｜SS｜GT→BY｜+1.10%" &&
             CompactMessage.From(b.Title, b.Body).Signals == "R2｜FF｜BN→AS｜+0.45%", "摘要取各自净均，当前盘口差不会被当作净均");
+        var tracker = new BotMessageZone.SoundTracker();
+        IncomingMessage Pin(string id, int time, int rank, string age, int spotRank, string spotAge) =>
+            original with { Id = id, SentAt = DateTimeOffset.UnixEpoch.AddSeconds(time),
+                Card = original.Card! with {Body = $"R{rank}｜FF｜买 BITGET → 卖 OKX\nV2收敛 · 60秒 · 净均 +0.50% · ACTIVE {age}\n" +
+                    $"R{spotRank} · 当前盘口差 +2.05%｜SS｜买 BINANCE → 卖 OKX\n现货盘口价差 · 60秒 · 净均 +2.38% · ACTIVE {spotAge}"} };
+        var first = Pin("first", 1, 1, "4m 12s", 2, "0s");
+        check(!tracker.Observe(first, false) && tracker.Observe(first, true), "新混合置顶只响刚进入 ACTIVE 的专区");
+        var second = Pin("second", 61, 1, "5m 12s", 4, "1m 0s");
+        check(!tracker.Observe(second, false) && tracker.Observe(second, true), "SS 升级不重播仍在持续的常规分支");
+        var third = Pin("third", 121, 1, "2s", 4, "2m 0s");
+        check(tracker.Observe(third, false) && !tracker.Observe(third, true), "同等级重新 ACTIVE 可响，旧 SS 保持安静");
+        var fourth = Pin("fourth", 122, 2, "3s", 5, "2m 1s");
+        check(tracker.Observe(fourth, false) && tracker.Observe(fourth, true), "一次置顶两个专区均升级时，各区均可响");
+        var unknown = new BotMessageZone.SoundTracker();
+        var bad = first with {Card = first.Card! with {Body=first.Card!.Body.Replace("买 BINANCE → 卖 OKX", "交易所待核对")}};
+        check(!unknown.Observe(bad, false) && !unknown.Observe(bad, true) && !unknown.Observe(
+            first with {Card=first.Card! with {Body="等待完整路线"}}, false), "聚集路线无法识别时不猜响铃分区");
 
         var dex = Message("""
             DEX 套利
