@@ -14,10 +14,12 @@ function syntheticPush() {
   const ports = [];
   let serial = 0, pinned = null;
   window.zoneSoundStarts = 0;
-  const nativeStart = AudioBufferSourceNode.prototype.start;
-  AudioBufferSourceNode.prototype.start = function (...args) {
-    nativeStart.apply(this,args);window.zoneSoundStarts++;
-  };
+  if (window.AudioBufferSourceNode) {
+    const nativeStart = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      nativeStart.apply(this,args);window.zoneSoundStarts++;
+    };
+  }
   const message = (id, strategy, time) => ({
     id, groupId:'ordinary', senderType:'bot', title:`ZETA | ${strategy} R1 | 盘口差 +1.12% | GT→BG`,
     body:'盘口差 +0.54%', sentAt:time, actions:[]
