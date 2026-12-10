@@ -1,8 +1,11 @@
-const storageKey = 'radar-bot-rank-tones-v1';
+const storageKey = 'radar-bot-rank-tones-v2';
+const previousKey = 'radar-bot-rank-tones-v1';
 const names = new Map([
-  ['default', '普通提示音'], ['chime', '清脆双音'], ['pulse', '短促三音'], ['rise', '上行铃音']
+  ['default', '普通提示音'], ['tri-tone', '苹果经典三音（合成）'],
+  ['glass', '玻璃叮咚'], ['mallet', '木琴短句'], ['echo', '清亮回声'],
+  ['chime', '清脆双音'], ['pulse', '短促三音'], ['rise', '上行铃音']
 ]);
-const defaults = {R1: 'chime'};
+const defaults = {R1: 'tri-tone'};
 let sessionSettings = {...defaults};
 let sessionOnly = false;
 
@@ -22,10 +25,13 @@ function readSettings() {
   if (sessionOnly) return {...sessionSettings};
   try {
     const settings = {...defaults};
-    const values = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    const saved = localStorage.getItem(storageKey);
+    const values = JSON.parse(saved ?? localStorage.getItem(previousKey) ?? '{}');
     for (const [rank, tone] of Object.entries(values || {})) {
       if (rank === normalizeRank(rank) && names.has(tone)) settings[rank] = tone;
     }
+    // The previous writer included its R1 default even if the user only edited R2.
+    if (saved === null && settings.R1 === 'chime') settings.R1 = defaults.R1;
     sessionSettings = settings;
   } catch { /* Use the current page's settings when storage is unavailable. */ }
   return {...sessionSettings};
@@ -56,14 +62,21 @@ export function chooseRankTone(messages) {
   return highest === null ? 'default' : settings[highest];
 }
 
-// [start, duration, frequency]. A short attack and an exponential tail keep
-// each note audible at low volume without clicks at its boundaries.
+// [onset, duration, pitch, optional relative strength]. The mallet motif
+// follows the root, fifth and octave of the classic iPhone message alert.
 const notes = new Map([
+  ['tri-tone', [[0, .20, 523.25], [.12, .23, 783.99], [.26, .39, 1046.5]]],
+  ['glass', [[0, .32, 1318.51], [.22, .46, 987.77]]],
+  ['mallet', [[0, .18, 587.33], [.13, .15, 493.88], [.24, .18, 392], [.41, .31, 587.33]]],
+  ['echo', [[0, .2, 932.33], [.23, .22, 932.33, .65], [.48, .25, 932.33, .4]]],
   ['chime', [[0, .16, 880], [.17, .31, 1174.66]]],
   ['pulse', [[0, .1, 659.25], [.14, .1, 659.25], [.28, .16, 659.25]]],
   ['rise', [[0, .14, 523.25], [.14, .14, 659.25], [.28, .27, 783.99]]]
 ]);
 const buffers = new WeakMap();
+const malletPartials = [[4, .32], [7.2, .12]];
+const glassPartials = [[2.7, .24], [4.2, .16]];
+const bellPartials = [[2, .15]];
 export function toneBuffer(ctx, toneId, defaultBuffer) {
   const sequence = notes.get(toneId);
   if (!sequence) return defaultBuffer;
@@ -73,13 +86,26 @@ export function toneBuffer(ctx, toneId, defaultBuffer) {
   const last = sequence[sequence.length - 1], rate = ctx.sampleRate;
   const buffer = ctx.createBuffer(1, Math.ceil((last[0] + last[1]) * rate), rate);
   const samples = buffer.getChannelData(0);
-  for (const [start, duration, pitch] of sequence) {
+  const partials = (toneId === 'tri-tone' || toneId === 'mallet') ? malletPartials :
+    toneId === 'glass' ? glassPartials : bellPartials;
+  for (const [start, duration, pitch, strength = 1] of sequence) {
     const offset = Math.round(start * rate), count = Math.min(Math.floor(duration * rate), samples.length - offset);
+    const harmonics = partials.filter(([multiple]) => pitch * multiple < rate / 2);
     for (let i = 0; i < count; i++) {
       const time = i / rate, phase = 2 * Math.PI * pitch * time;
-      const envelope = Math.min(1, time / .008, (count - 1 - i) / (.012 * rate)) * Math.exp(-3 * time / duration);
-      samples[offset + i] += .32 * envelope * (Math.sin(phase) + .15 * Math.sin(phase * 2));
+      const envelope = Math.min(1, time / .006, (count - 1 - i) / (.015 * rate)) * Math.exp(-2.6 * time / duration);
+      let overtones = 0;
+      for (const [multiple, amplitude] of harmonics) overtones += amplitude * Math.sin(phase * multiple);
+      samples[offset + i] += strength * envelope * (Math.sin(phase) + Math.exp(-10 * time) * overtones);
     }
+  }
+  // Match the ordinary alert's RMS where possible. Keep headroom even when
+  // notes overlap. Gain is applied once to the mix rather than to each note.
+  let peak = 0, energy = 0;
+  for (const sample of samples) { peak = Math.max(peak, Math.abs(sample)); energy += sample * sample; }
+  if (peak > 0) {
+    const gain = Math.min(.88 / peak, .25 / Math.sqrt(energy / samples.length));
+    for (let i = 0; i < samples.length; i++) samples[i] *= gain;
   }
   cache.set(toneId, buffer);
   return buffer;
@@ -180,6 +206,6 @@ export function mountRankTones({button, preview}) {
   close.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => open.focus({preventScroll:true}));
   window.addEventListener('storage', event => {
-    if ((event.key === storageKey || event.key === null) && dialog.open && !sessionOnly) render();
+    if ((event.key === storageKey || event.key === previousKey || event.key === null) && dialog.open && !sessionOnly) render();
   });
 }
