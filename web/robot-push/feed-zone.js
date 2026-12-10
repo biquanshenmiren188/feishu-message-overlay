@@ -1,22 +1,10 @@
 // All account decisions and fingerprints use the original feed. These helpers
 // only select what the current BOT section can display or play.
+import {cleanSignal as clean, clusterTitle, messageRanks, numberedRoute, pinRoute, pinWarning, readPinSignal, readSignalHeadline as headline} from './feed-filters.js';
+export const ordinarySoundRanks = messageRanks;
 export const isSSZone = () => globalThis.window?.RadarBotZone?.isSS() === true;
 
-const clean = value => String(value ?? '').normalize('NFKC').replace(/\*\*|`/gu, '').trim();
 const isSpot = mode => /^(?:SS|现现)$/iu.test(mode);
-const modeField = /^(SS|FF|SF|FS|现现|期期|现期|期现)(?=$|\s)/iu;
-const rankField = /^R\d+(?:\+|\s|$)/iu;
-function headlineMode(title) {
-  const fields = clean(title).split(/\s*[|·]\s*/u);
-  // Known source layouts: COIN | SS R1 | … and R1 +0.5% | COIN | SS.
-  const index = rankField.test(fields[0]) ? 2 : 1;
-  return fields[index]?.match(modeField)?.[1];
-}
-const pinRoute = /^R\d+\+?(?:\s*·\s*当前盘口差\s*[+−-]?\d+(?:\.\d+)?\s*%)?\s*[|·]\s*(SS|FF|SF|FS|现现|期期|现期|期现)\s*[|·]/iu;
-const pinWarning = /^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])/u;
-const numberedRoute = /^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]/iu;
-const pinLegs = /[|·]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)/iu;
-const clusterTitle = /^(?:🚨\s*)*强信号(?:聚集)?\s*[|·]/u;
 // ACTIVE is rounded to the last printed unit (e.g. 2h 4m spans 60 seconds).
 function activeAge(detail) {
   const value = detail?.match(/\bACTIVE\s+((?:\d+\s*[dhms]\s*)+)$/iu)?.[1];
@@ -39,31 +27,33 @@ export class PinSoundTracker {
     const lines=String(message.body??'').split(/\r\n|\r|\n/u).map(clean).filter(Boolean);
     const routes=new Map(), modes=new Set();
     for (let i=0;i<lines.length;i++) {
-      const head=lines[i].match(pinRoute);
-      if (!head) continue;
-      const mode=({现现:'SS',期期:'FF',现期:'SF',期现:'FS'})[head[1]]??head[1].toUpperCase();
-      modes.add(isSpot(mode));
-      const legs=lines[i].match(pinLegs);
-      if (!legs) continue;
-      const key=JSON.stringify([mode,legs[1].toUpperCase(),legs[2].toUpperCase()]);
-      routes.set(key,{spot:isSpot(mode),rank:head[0].match(/^R\d+\+?/iu)[0].toUpperCase(),age:activeAge(lines[i+1])});
+      const signal=readPinSignal(lines[i],coin);
+      if (!signal) continue;
+      const spot=isSpot(signal.mode);
+      modes.add(spot);
+      if (!signal.buy || !signal.sell) continue;
+      const key=JSON.stringify([signal.mode,signal.buy,signal.sell]);
+      routes.set(key,{...signal,spot,age:activeAge(lines[i+1])});
     }
-    if (!coin || !routes.size) return new Set();
+    if (!coin || !routes.size) return new Map();
     const key=JSON.stringify([message.groupId,coin]),previous=this.#coins.get(key);
-    const time=Date.parse(message.sentAt), zones=new Set(), mixed=modes.size>1;
-    if (previous?.id===message.id) return previous.zones;
-    if (previous && previous.time>time) return zones;
+    const time=Date.parse(message.sentAt), changesByZone=new Map(), mixed=modes.size>1;
+    if (previous?.id===message.id) return previous.changesByZone;
+    if (previous && previous.time>time) return changesByZone;
     for (const [route,row] of routes) {
       const old=previous?.routes.get(route), age=row.age;
       // Allow one polling interval for publication jitter. For a first mixed
       // snapshot only a just-entered route can be attributed to this arrival.
       const restarted=old && age && old.age && age.seconds+age.precision+5 <
         old.age.seconds+(time-previous.time)/1000;
-      if (previous ? !old || old.rank!==row.rank || restarted : !mixed || age && age.seconds<=5) zones.add(row.spot);
+      if (previous ? !old || old.rank!==row.rank || restarted : !mixed || age && age.seconds<=5) {
+        if (!changesByZone.has(row.spot)) changesByZone.set(row.spot,[]);
+        changesByZone.get(row.spot).push(row);
+      }
     }
-    this.#coins.delete(key);this.#coins.set(key,{id:message.id,time,routes,zones});
+    this.#coins.delete(key);this.#coins.set(key,{id:message.id,time,routes,changesByZone});
     if (this.#coins.size>200) this.#coins.delete(this.#coins.keys().next().value);
-    return zones;
+    return changesByZone;
   }
 }
 function zoneActions(actions, ss) {
@@ -79,7 +69,7 @@ export function zoneMessage(message, ss = isSSZone()) {
   if (!message) return null;
   const title = clean(message.title);
   const cluster = clusterTitle.test(title);
-  const namedMode = cluster ? null : headlineMode(title);
+  const namedMode = cluster ? null : headline(title).mode;
   if (namedMode) return isSpot(namedMode) === ss ? message : null;
 
   const lines = String(message.body ?? '').split(/\r\n|\r|\n/u);
@@ -91,7 +81,7 @@ export function zoneMessage(message, ss = isSSZone()) {
   }
   if (!blocks.length) {
     // Some forwarded messages carry the normal structured title as line one.
-    const mode = headlineMode(lines[0]);
+    const mode = headline(lines[0]).mode;
     return isSpot(mode) === ss ? message : null;
   }
   const matching = blocks.filter(block => block.spot === ss);

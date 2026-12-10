@@ -5,6 +5,9 @@ import { Opportunities, assetName, opportunityState } from './basispulse-model.j
 import { cardNode } from './basispulse-card.js?v=20261010gc1';
 import { radarMatrix } from './basispulse-transfers.js?v=push-traffic-20261009';
 import {createCardViews} from './basispulse-views.js';
+import {filterActive,matchesBotCard} from './feed-filters.js';
+import {getBotFilters,botFiltersReady} from './bot-filters.js';
+import {mountCardScale} from './card-scale.js';
 document.body.classList.add('basis-mode');
 const main = document.querySelector('#basis-pane') || document.querySelector('main');
 const el = (tag, cls, text) => { const n=document.createElement(tag); if(cls)n.className=cls; if(text!==undefined)n.textContent=text; return n; };
@@ -14,6 +17,7 @@ const board=el('section','bp-board'); board.setAttribute('aria-label','BasisPuls
 const empty=el('p','bp-empty','正在读取机会…');
 main.append(tools,board,empty);
 createCardViews(board,tools);
+mountCardScale(board,tools);
 const model=new Opportunities(), nodes=new Map(); let envelope=null, failed=false;
 // Commit ordinary card value changes together; connection recovery is immediate.
 // Transfer evidence comes with the push; do not start per-coin API polling.
@@ -28,7 +32,8 @@ function render(zoneChanged=false) {
 function renderCards(deferStructure) {
   if(!deferStructure)clearCardPlaceholders(board);
   const now=Date.now(),ssZone=globalThis.RadarBotZone?.isSS()===true;
-  const rows=model.tick(now).filter(c=>(String(c.data.strategy||'').trim().toUpperCase()==='SS')===ssZone);
+  const filters=getBotFilters(), ready=botFiltersReady();
+  const rows=model.tick(now).filter(c=>ready&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===ssZone&&matchesBotCard(c.data,filters));
   const commitValues=now-lastValuesAt>=DISPLAY_REFRESH_MS;
   if(commitValues&&!deferStructure)lastValuesAt=now;
   const healthy=!failed && envelope?.status==='connected' && now-Date.parse(envelope.receivedAt)<20_000 && now-Date.parse(envelope.snapshot?.sampledAt)<20_000 && Date.parse(envelope.receivedAt)<=now+30000 && Date.parse(envelope.snapshot?.sampledAt)<=now+30000;
@@ -58,7 +63,7 @@ function renderCards(deferStructure) {
   }
   if(!deferStructure){
     count.textContent=`${active} ACTIVE`;empty.hidden=shown>0;
-    empty.textContent=healthy?(ssZone?'SS 专区暂无机会':'常规区暂无机会'):'正在连接数据源，恢复后自动显示';
+    empty.textContent=!ready?'正在读取当前推送码的筛选设置':healthy?(filterActive(filters)?'暂无符合筛选条件的机会':ssZone?'SS 专区暂无机会':'常规区暂无机会'):'正在连接数据源，恢复后自动显示';
     cardPolicy.summary(rows);
   }
 }
@@ -67,6 +72,10 @@ const cardPolicy=createCardPolicy(tools,render,{
   renderCard:c=>cardNode(c,radarMatrix(c.data.details?.legs||[],()=>null,Date.now(),c.data.details?.transferWallets||[])),
 });
 window.addEventListener('radar-bot-zone-change',()=>render(true));
+window.addEventListener('radar-bot-filters-changed',()=>{
+  document.querySelector('dialog.bp-dialog[open]')?.close();
+  render(true);
+});
 subscribePush('basispulse',{
   data(next){
     envelope=next;failed=false;model.ingest(envelope);

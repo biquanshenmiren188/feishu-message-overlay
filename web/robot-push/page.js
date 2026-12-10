@@ -8,6 +8,9 @@ import {CarouselReader} from './carousel.js?v=20261003m';
 import {mobileSummary} from './summary.js?v=20261003m';
 import {demoData} from './demo.js';
 import {createFeedPolicy} from './feed-policy.js?v=20261028-1';
+import {mountBotFilters} from './bot-filters.js';
+import {audibleBuffer,mountBotSoundSettings} from './bot-audio.js';
+const noticeUrl='./notice.wav?v=20261003m';
 const $=id=>document.getElementById(id),store=new FeedStore(),reader=new CarouselReader();
 const board=$('board'),feed=$('feed'),pin=$('pinned');let timer=null,poll=null,newCount=0,lastPinKey=null,lastWindowKey=null,manualHeld=false;
 const pinHistory=createPinHistory({element:pin,renderCard:message=>card(message,true),onLayout:()=>{const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;fitKey='';fitCards(true);if(atEnd){guardScroll();board.scrollTop=board.scrollHeight;}updateLatest();updateProgress();}});
@@ -18,7 +21,7 @@ $('auto').checked=reader.enabled;$('seconds').textContent=reader.seconds+'s';
 function save(){try{localStorage.setItem('robot-push-ui',JSON.stringify({enabled:reader.enabled,seconds:reader.seconds,sound:soundWanted}));}catch{}}
 function stopSounds(){for(const sound of activeSounds){try{sound.stop();}catch{}sound.disconnect();}activeSounds.clear();}
 function paintSound(){const ready=audio?.state==='running'&&audioBuffer;const label=soundBusy?'正在加载提示音':soundFailed?'声音加载失败，点击重试':!soundWanted?'开启声音提醒':ready?'关闭声音提醒':'点击解锁声音提醒';
- $('sound').dataset.state=soundFailed?'error':!soundWanted?'off':ready?'on':'locked';$('sound').dataset.requests=String(toneRequests);$('sound').disabled=soundBusy;$('sound').setAttribute('aria-pressed',String(!!(soundWanted&&ready)));$('sound').setAttribute('aria-label',label);$('sound').title=label+' · 金十提示音（与本机软件相同），跟随系统音量';}
+ $('sound').dataset.state=soundFailed?'error':!soundWanted?'off':ready?'on':'locked';$('sound').dataset.requests=String(toneRequests);$('sound').disabled=soundBusy;$('sound').setAttribute('aria-pressed',String(!!(soundWanted&&ready)));$('sound').setAttribute('aria-label',label);$('sound').title=label+' · 跟随系统音量';}
 let soundLoad=null,gestureArmed=false,soundPageHidden=false,lastGestureAttempt=-Infinity;
 const soundGestureTypes=['click','touchend','keydown'];
 function syncSoundGestures(){
@@ -30,7 +33,7 @@ function soundStateChanged(){paintSound();syncSoundGestures();}
 function loadSound(){
  if(audioBuffer)return Promise.resolve();if(soundLoad)return soundLoad;
  soundBusy=true;soundStateChanged();
- soundLoad=(async()=>{const response=await fetch('./notice.wav?v=20261003m',{signal:AbortSignal.timeout(8000)});if(!response.ok)throw Error('Audio unavailable');audioBuffer=await audio.decodeAudioData(await response.arrayBuffer());})()
+ soundLoad=(async()=>{const response=await fetch(noticeUrl,{signal:AbortSignal.timeout(8000)});if(!response.ok)throw Error('Audio unavailable');audioBuffer=await audio.decodeAudioData(await response.arrayBuffer());})()
  .catch(()=>{soundFailed=true;}).finally(()=>{soundLoad=null;soundBusy=false;soundStateChanged();});return soundLoad;
 }
 function resumeWantedSound(){
@@ -59,12 +62,13 @@ window.addEventListener('pageshow',()=>{soundPageHidden=false;syncSoundGestures(
 document.addEventListener('visibilitychange',syncSoundGestures);
 
 function alertNew(messages){
- const fresh=messages.some(m=>m&&Date.parse(m.sentAt)>openedAt);
+ const fresh=messages.filter(m=>m&&Date.parse(m.sentAt)>openedAt);
  if(!primed){primed=true;return;}
- if(!fresh||!soundWanted||audio?.state!=='running'||document.hidden||performance.now()-lastTone<2000)return;
- try{if(!audioBuffer)return;const sound=audio.createBufferSource();sound.buffer=audioBuffer;sound.connect(audio.destination);activeSounds.add(sound);sound.onended=()=>{activeSounds.delete(sound);sound.disconnect();};sound.start();lastTone=performance.now();toneRequests++;paintSound();}catch{}
+ if(!fresh.length||!soundWanted||audio?.state!=='running'||document.hidden||performance.now()-lastTone<2000)return;
+ try{if(!audioBuffer)return;const sound=audio.createBufferSource();sound.buffer=audibleBuffer(audio,fresh,audioBuffer);sound.connect(audio.destination);activeSounds.add(sound);sound.onended=()=>{activeSounds.delete(sound);sound.disconnect();};sound.start();lastTone=performance.now();toneRequests++;paintSound();}catch{}
 }
 function setConnection(state,label){$('connection').dataset.state=state;$('connection').title=label;$('connection').setAttribute('aria-label',label);}
+mountBotSoundSettings($('sound'),()=>audio,()=>audioBuffer,noticeUrl);
 soundStateChanged();if(soundWanted)resumeWantedSound();
 function link(label,url){const a=document.createElement('a');a.textContent=label;a.setAttribute('href',url);a.target='_blank';a.rel='noopener noreferrer';return a;}
 function bodyText(p,text){
@@ -350,4 +354,6 @@ mobile.addEventListener('change',queueResize);
 let resizeFrame=null;function queueResize(){if(resizeFrame!==null)return;resizeFrame=requestAnimationFrame(()=>{resizeFrame=null;const capacity=mobile.matches?5:3;if(reader.capacity!==capacity){reader.setCapacity(capacity,firstVisible());lastWindowKey=null;lastPinKey=null;render();schedule();}fitKey='';fitCards(true);updateLatest();updateProgress();});}
 window.addEventListener('resize',queueResize);window.visualViewport?.addEventListener('resize',queueResize);
 const feedPolicy=createFeedPolicy(accept,{publicOnly:demo});
+const filterHost=document.querySelector('.bot-zones');
+if(filterHost)mountBotFilters(filterHost);
 if(demo){$('demo-note').hidden=false;void feedPolicy.receive(demoData());setConnection('offline','演示数据 · 未接入飞书');}else{$('demo-note').hidden=true;setConnection('connecting','连接中');subscribePush('feed',{data:receiveFeed,unchanged:refreshFeedConnection,error:()=>setConnection('error','暂时无法更新，保留已接收消息')});}

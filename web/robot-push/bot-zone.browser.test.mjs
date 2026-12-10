@@ -13,11 +13,19 @@ catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 function syntheticPush() {
   const ports = [];
   let serial = 0, pinned = null;
+  const extraMessages = [];
   window.zoneSoundStarts = 0;
+  window.playedTones = [];
   if (window.AudioBufferSourceNode) {
     const nativeStart = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       nativeStart.apply(this,args);window.zoneSoundStarts++;
+      // Compare the buffer actually scheduled on the output, including the
+      // shape of its waveform (two tones may have the same duration).
+      const samples=this.buffer.getChannelData(0);
+      let hash=2166136261;
+      for (let i=0;i<samples.length;i+=31) hash=Math.imul(hash^Math.round(samples[i]*32767),16777619);
+      window.playedTones.push([this.buffer.sampleRate,samples.length,hash].join(':'));
     };
   }
   const message = (id, strategy, time) => ({
@@ -29,7 +37,7 @@ function syntheticPush() {
     if (channel === 'feed') {
       const messages = [message('ordinary-ff','FF',time),message('ordinary-ss','SS',time)];
       if (serial) messages.push(message('next-ss','SS',time));
-      return {messages,pinned,sourceConnected:true,updatedAt:time};
+      return {messages:messages.concat(extraMessages),pinned,sourceConnected:true,updatedAt:time};
     }
     const active = ['FF','SF','SS'].map(strategy => ({
       id:'card-'+strategy, strategy, asset:'ZETA', pair:'pair-'+strategy, enteredAt:time, updatedAt:time,
@@ -53,6 +61,11 @@ function syntheticPush() {
   }
   window.nextZoneSnapshot = () => {serial++;ports.forEach(send);};
   window.nextZonePin = value => {pinned=value;ports.forEach(send);};
+  window.nextOrdinaryTone = (id,rank,asset='ZETA') => {
+    extraMessages.push({...message(id,'FF',new Date().toISOString()),title:rank
+      ? rank+' +0.51%｜'+asset+'｜FF｜P75 +0.50%｜GT→BG' : '市场公告'});
+    ports.forEach(send);
+  };
   localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,seconds:5,sound:false}));
 }
 
@@ -106,31 +119,110 @@ for (const [engine,width,height,entry] of [
   await page.goto(base+'?source=check');
   await verifyZone(false);
   if (engine==='chromium' && (width===1512 || width===320)) {
+    const openTones=page.getByRole('button',{name:'铃声设置',exact:true});
+    const dialog=page.getByRole('dialog',{name:'铃声设置'});
+    const played=()=>page.evaluate(()=>[...window.playedTones]);
+    const awaitSound=async previous=>{
+      await page.waitForFunction(n=>window.playedTones.length>n,previous);
+      const after=await played();
+      assert.equal(after.length,previous+1,'one requested playback');
+      return after.at(-1);
+    };
+    await openTones.click();
+    assert.equal(await dialog.getByLabel('R1 铃声',{exact:true}).inputValue(),'chime');
+    assert.equal(await dialog.getByLabel('R2 铃声',{exact:true}).inputValue(),'default');
+    await dialog.getByLabel('R2 铃声',{exact:true}).selectOption('pulse');
+    assert.deepEqual(await played(),[],'opening and configuring a tone must be silent');
+    await dialog.getByRole('button',{name:'试听 R1 铃声',exact:true}).click();
+    const r1Wave=await awaitSound(0);
+    await dialog.getByRole('button',{name:'试听 R2 铃声',exact:true}).click();
+    const r2Wave=await awaitSound(1);
+    assert.notEqual(r1Wave,r2Wave,'the two previews must have distinct waveforms');
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false','preview does not enable notifications');
+    await page.reload();
+    await verifyZone(false);
+    await openTones.click();
+    assert.equal(await dialog.getByLabel('R2 铃声',{exact:true}).inputValue(),'pulse','R2 persists after reload');
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    assert.deepEqual(await played(),[],'reload should not play existing messages');
     await page.locator('#sound').click();
     await page.waitForFunction(()=>document.querySelector('#sound').dataset.state==='on');
-    const pushPin=async (id,regularRank,regularAge,spotRank,spotAge)=>{
-      const message={id,groupId:'pins',senderType:'bot',title:'🚨 强信号聚集｜ZETA｜2 组同时 ACTIVE',
+    const pushPin=async (id,regularRank,regularAge,spotRank,spotAge,extraRegular=false)=>{
+      const message={id,groupId:'pins',senderType:'bot',title:'🚨 强信号聚集｜ZETA｜'+(extraRegular?3:2)+' 组同时 ACTIVE',
         sentAt:new Date().toISOString(),actions:[],body:
         `R${spotRank} · 当前盘口差 +1.23%｜SS｜买 GATE → 卖 BITGET\n现货盘口价差 · 60秒 · 净均 +0.52% · ACTIVE ${spotAge}\nR${regularRank}｜FF｜买 BYBIT → 卖 ASTER\nV2收敛 · 60秒 · 净均 +0.33% · ACTIVE ${regularAge}`};
+      if (extraRegular) message.body+='\nR2｜FF｜买 OKX → 卖 GATE\nV2收敛 · 60秒 · 净均 +0.41% · ACTIVE 9m';
       await page.evaluate(m=>window.nextZonePin(m),message);
       await page.locator(`#pinned [data-id="${id}"]`).waitFor();
     };
     const starts=()=>page.evaluate(()=>window.zoneSoundStarts);
+    const ordinary=async (id,rank)=>{
+      await page.evaluate(([id,rank])=>window.nextOrdinaryTone(id,rank),[id,rank]);
+      await page.locator(`#feed [data-id="${id}"]`).waitFor({state:'attached'});
+    };
+    await ordinary('ordinary-default-tone',null);
+    const normalWave=await awaitSound(0);
+    assert.notEqual(normalWave,r1Wave);
+    assert.notEqual(normalWave,r2Wave);
+    await page.waitForTimeout(2050);
+    await ordinary('ordinary-r1-tone','R1');
+    assert.equal(await awaitSound(1),r1Wave,'ordinary R1 uses its own previewed sound');
+    await page.waitForTimeout(2050);
     await pushPin('first-ss',1,'4m 12s',2,'0s');
-    assert.equal(await starts(),0,'a fresh SS signal with an already-running FF line must stay quiet on regular');
+    assert.equal(await starts(),2,'a fresh SS signal with an already-running FF line must stay quiet on regular');
     await pushPin('regular-upgrade',2,'4m 13s',2,'1s');
-    assert.equal(await starts(),1,'a genuine rank upgrade on the visible route plays');
+    assert.equal(await awaitSound(2),r2Wave,'a genuine regular R2 upgrade uses its saved sound');
     await page.waitForTimeout(2050);
     await pushPin('only-ss-upgraded',2,'4m 15s',3,'3s');
-    assert.equal(await starts(),1,'a new message ID and an SS upgrade must not replay the old regular route');
+    assert.equal(await starts(),3,'a new message ID and an SS upgrade must not replay the old regular route');
     await ss.click();
     await pushPin('only-regular-upgraded',3,'4m 16s',3,'4s');
-    assert.equal(await starts(),1,'a regular upgrade stays quiet on SS');
+    assert.equal(await starts(),3,'a regular upgrade stays quiet on SS');
     await pushPin('both-upgraded',4,'4m 17s',4,'5s');
-    assert.equal(await starts(),2,'both routes upgraded, so the visible SS route plays once');
+    assert.equal(await awaitSound(3),normalWave,'a fresh R4 in SS uses the ordinary sound');
+    await general.click();
+    await page.waitForTimeout(2050);
+    await pushPin('additional-r2',4,'4m 19s',4,'7s',true);
+    assert.equal(await awaitSound(4),r2Wave);
+    await page.waitForTimeout(2050);
+    await pushPin('fresh-r1-retained-r2',1,'4m 21s',4,'9s',true);
+    assert.equal(await awaitSound(5),r1Wave,'the retained R2 in the selected section must not override a fresh R1');
     await page.locator('#sound').click();
     await page.evaluate(()=>window.nextZonePin(null));
-    await general.click();
+    await page.waitForTimeout(2050);
+    await ordinary('muted-r1','R1');
+    assert.equal(await starts(),6,'manual mute also silences customized R1');
+
+    const filters=page.getByRole('button',{name:/^筛选设置/});
+    const filterDialog=page.getByRole('dialog',{name:'筛选设置'});
+    async function filterSymbol(symbol) {
+      await filters.click();
+      await filterDialog.getByLabel('币种',{exact:true}).fill(symbol);
+      await filterDialog.getByRole('button',{name:'关闭',exact:true}).click();
+    }
+    await filterSymbol('BTC');
+    await page.getByText('暂无符合筛选条件的机会',{exact:true}).waitFor();
+    await page.locator('.bp-card[data-id="card-FF"]').waitFor({state:'detached'});
+    await page.locator('#feed [data-id="ordinary-ff"]').waitFor({state:'detached'});
+    await page.locator('#pinned [data-id="history-mixed"]').waitFor({state:'detached'});
+    await page.locator('#sound').click();
+    await page.waitForFunction(()=>document.querySelector('#sound').dataset.state==='on');
+    await page.evaluate(()=>new Promise(resolve=>{
+      document.addEventListener('radar-feed-policy-snapshot',()=>resolve(),{once:true});
+      window.nextOrdinaryTone('filtered-r1','R1','ZETA');
+    }));
+    assert.equal(await starts(),6,'an arrival excluded by the symbol filter stays silent');
+    await page.evaluate(()=>window.nextOrdinaryTone('matching-r1','R1','BTC'));
+    await page.locator('#feed [data-id="matching-r1"]').waitFor({state:'attached'});
+    assert.equal(await page.locator('#feed [data-id="filtered-r1"]').count(),0);
+    assert.equal(await awaitSound(6),r1Wave,'matched BTC uses the configured R1 sound');
+    await page.waitForTimeout(2050);
+    await page.evaluate(()=>window.nextOrdinaryTone('filtered-again','R1','ZETA'));
+    await filterSymbol('');
+    await page.locator('#feed [data-id="filtered-again"]').waitFor({state:'attached'});
+    assert.equal(await starts(),7,'removing a filter does not replay excluded arrivals');
+    await page.locator('#sound').click();
   }
   await ss.click();await verifyZone(true);
   const layout=await page.evaluate(()=>({
@@ -168,5 +260,35 @@ for (const [engine,width,height,entry] of [
   await detail.waitFor();
   await page.goBack();await verifyZone(false);
   assert.equal(await detail.count(),0,'returning to regular must close the previous SS card detail');
+  const scale = page.getByLabel('卡片和列表缩放');
+  const measure = () => page.evaluate(() => {
+    const size = parent => {
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;inline-size:40px;block-size:10px;visibility:hidden';
+      parent.append(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    };
+    const pane = document.querySelector('#basis-pane');
+    return {card:size(pane.querySelector('.bp-card')), feed:size(document.querySelector('#feed')),
+      outside: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
+      paneOverflow: Math.max(0, pane.scrollWidth - pane.clientWidth)};
+  });
+  const before = await measure();
+  assert.equal(await scale.inputValue(),'100');
+  for (const [view,percent] of [['卡片',70],['列表',150]]) {
+    await page.getByRole('button',{name:view,exact:true}).click();
+    await scale.selectOption(String(percent));
+    const after = await measure();
+    assert.ok(Math.abs(after.card - before.card * percent / 100) < 1, JSON.stringify(after));
+    assert.equal(after.feed,before.feed,'机器人推送保持原比例');
+    assert.ok(after.outside <= before.outside + 1 && after.paneOverflow <= before.paneOverflow + 1,
+      JSON.stringify({width,view,percent,before,after}));
+  }
+  await page.reload();
+  await page.locator('.bp-board .bp-card').first().waitFor();
+  assert.equal(await scale.inputValue(),'150');
+  await scale.selectOption('100');
   assert.deepEqual(errors,[]);
 });

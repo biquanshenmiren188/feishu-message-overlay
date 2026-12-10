@@ -296,6 +296,18 @@ class ProfilesTests(unittest.TestCase):
             self.assertEqual(request('binding', 'wrong')[0], 401)
             self.assertEqual(request('binding', self.old_token)[1], {'pushCode':'12345678'})
             self.assertEqual(request('binding', token)[1], {'pushCode':created['pushCode']})
+            self.assertEqual(request('bot-filters')[0], 401)
+            self.assertEqual(request('bot-filters', 'wrong', {'changes': {'minRank': 2}})[0], 401)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                edits = [{'symbol': 'BTC ETH'}, {'minRank': 2, 'buyExchanges': ['BYBIT']}]
+                self.assertEqual(list(pool.map(lambda edit: request('bot-filters', token, {'changes': edit})[0], edits)), [200, 200])
+            expected = dict(symbol='BTC ETH', minRank=2, strategies=[], buyExchanges=['BYBIT'], sellExchanges=[])
+            self.assertEqual(request('bot-filters', token)[1], {'filters': expected})
+            for invalid in [{'minRank': True}, {'strategies': ['XX']}, {'unexpected': 2}]:
+                self.assertEqual(request('bot-filters', token, {'changes': invalid})[0], 400)
+            self.assertIsNone(request('bot-filters', self.old_token)[1]['filters']['minRank'])
+            restored = Profiles(self.root/'state', self.config, self.sender)
+            self.assertEqual(restored.resolve(token).state['botFilters'], expected)
             status, current = request('status', token)
             self.assertEqual(current['revision'], 0)
             current['settings']['rows'] = 1

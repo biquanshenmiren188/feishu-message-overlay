@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {zoneMessage,zoneHistoricalRecords,PinSoundTracker} from './feed-zone.js';
+import {ordinarySoundRanks,zoneMessage,zoneHistoricalRecords,PinSoundTracker} from './feed-zone.js';
 import {visiblePins,historySignals} from './pin-history.js';
 import {mobileSummary} from './summary.js';
 import {FeedPolicyState,fingerprintMessage,fingerprintText} from './feed-policy.js';
@@ -62,16 +62,49 @@ test('per-coin mixed sound follows route arrivals, ranks and ACTIVE restarts',()
   const pin=(id,t,coin,fRank,fAge,sRank,sAge)=>({...mixed,id,title:`强信号聚集｜${coin}｜2组`,
     sentAt:new Date(stamp+t*1000).toISOString(),
     body:`R${fRank}｜FF｜买 BITGET → 卖 OKX\nV2收敛 · 60秒 · 净均 +0.50% · ACTIVE ${fAge}\nR${sRank} · 当前盘口差 +2.05%｜SS｜买 BINANCE → 卖 OKX\n现货盘口价差 · 60秒 · 净均 +2.38% · ACTIVE ${sAge}`});
-  assert.deepEqual(tracker.observe(pin('a',0,'KAT',1,'4m 12s',2,'0s')),new Set([true]));
-  assert.deepEqual(tracker.observe(pin('b',1,'ZETA',1,'1s',1,'2s')),new Set([false,true]));
-  assert.deepEqual(tracker.observe(pin('c',60,'KAT',1,'5m 12s',4,'1m 0s')),new Set([true]));
-  assert.deepEqual(tracker.observe(pin('d',120,'KAT',1,'1s',4,'2m 0s')),new Set([false]));
-  assert.deepEqual(tracker.observe(pin('e',121,'KAT',2,'2s',5,'2m 1s')),new Set([false,true]));
-  assert.deepEqual(tracker.observe(pin('f',122,'KAT',2,'3s',5,'2m 2s')),new Set());
+  const changes=message=>new Map([...tracker.observe(message)].map(([zone,rows])=>[zone,new Set(rows.map(r=>r.rank))]));
+  const changed=(...entries)=>new Map(entries.map(([zone,rank])=>[zone,new Set([rank])]));
+  assert.deepEqual(changes(pin('a',0,'KAT',1,'4m 12s',2,'0s')),changed([true,'R2']));
+  assert.deepEqual(changes(pin('b',1,'ZETA',1,'1s',1,'2s')),changed([false,'R1'],[true,'R1']));
+  assert.deepEqual(changes(pin('c',60,'KAT',1,'5m 12s',4,'1m 0s')),changed([true,'R4']));
+  assert.deepEqual(changes(pin('d',120,'KAT',1,'1s',4,'2m 0s')),changed([false,'R1']));
+  assert.deepEqual(changes(pin('e',121,'KAT',2,'2s',5,'2m 1s')),changed([false,'R2'],[true,'R5']));
+  assert.deepEqual(changes(pin('f',122,'KAT',2,'3s',5,'2m 2s')),changed());
   const malformed=pin('g',150,'NEW',1,'4m',3,'0s');
   malformed.body=malformed.body.replace('买 BINANCE → 卖 OKX','交易所待核对');
-  assert.deepEqual(tracker.observe(malformed),new Set(),'bad SS legs do not turn a retained FF leg into a new single-zone alert');
-  assert.deepEqual(tracker.observe({...malformed,body:'等待完整路线'}),new Set());
+  assert.deepEqual(changes(malformed),changed(),'bad SS legs do not turn a retained FF leg into a new single-zone alert');
+  assert.deepEqual(changes({...malformed,body:'等待完整路线'}),changed());
+});
+test('ordinary sound ranks come from explicit signal fields, not P tiers, coins, notices or percentages',()=>{
+  for(const [title,expected] of [
+    ['R1 +0.81%｜UMA｜FF｜P75 +0.854%｜HY→OK','R1'], ['R5+0.71% | BTC | FS','R5'],
+    ['ｒ００１０＋ +0.50%｜R5｜现期','R10+'], ['ZETA｜SS R2｜盘口差 +2.1%','R2'],
+    ['LEX · FF · R123456789123456789+ +0.2%','R123456789123456789+'],
+    ['R1｜FF R5','R5'], ['R6｜SS｜上次 R2',null], ['维护公告提到 R2',null], ['ABC｜FF｜R12%',null],
+    ['R0 +0.40%｜ABC｜FS','R0'], ['SS 通知','R42']
+  ]){
+    const body=title==='SS 通知'?'ZETA｜SS R42｜盘口差 2%':'⚠ 公告：R31\n卖 R30';
+    assert.deepEqual(ordinarySoundRanks(row('s',title,body)), expected?[expected]:[],title);
+  }
+  const dex=row('d','DEX 套利','1. [P2][现现] R6 | 买 R5 现货 / 卖 BYBIT 现货\n2. [P10][期期] ETH | 多 GATE / 空 BYBIT | R3+\n风险提示：R40');
+  assert.deepEqual(ordinarySoundRanks(zoneMessage(dex,true)),[]);
+  assert.deepEqual(ordinarySoundRanks(zoneMessage(dex,false)),['R3+']);
+});
+test('only ranks of newly audible legs in this section accompany a mixed pin',()=>{
+  const state=new FeedPolicyState();
+  const oldFF='R8｜FF｜买 BYBIT → 卖 ASTER\n净均 +1% · ACTIVE 3m';
+  const newFF='R1｜FF｜买 GATE → 卖 ASTER\n净均 +1% · ACTIVE 1s';
+  const newFS='R2+｜FS｜买 GATE → 卖 BITGET\n净均 +1% · ACTIVE 1s';
+  const newSS='R99｜SS｜买 OKX → 卖 GATE\n净均 +1% · ACTIVE 2s';
+  state.ingest({pinned:{...mixed,id:'first',body:oldFF}},stamp);
+  const update={...mixed,id:'update',sentAt:new Date(stamp+1000).toISOString(),body:[oldFF,newFF,newFS,newSS,'⚠ 提到 R100'].join('\n')};
+  state.ingest({pinned:update},stamp+1000);
+  const [audible]=state.takeAudible(stamp+1000);
+  assert.match(audible.body,/R8/);
+  assert.doesNotMatch(audible.body,/R99/);
+  assert.deepEqual(audible.soundRanks,['R1','R2+']);
+  assert.ok(!Object.hasOwn(state.project(stamp+1000).pinned,'soundRanks'));
+  assert.ok(!Object.hasOwn(update,'soundRanks'));
 });
 test('first poll after a section switch does not sound messages sent before the switch',()=>{
   const state=new FeedPolicyState();state.ingest({messages:[]},stamp);state.changeZone(stamp+500);
@@ -92,7 +125,8 @@ test('raw rule proof precedes section selection; invisible arrivals are never re
     const decisions={};
     for(const [id,raw] of state.raw){const fingerprint=await fingerprintMessage(raw);state.recordHash(id,fingerprintText(raw),fingerprint);decisions[id]={fingerprint,action:({muted:'mute',hidden:'hide'})[id]||'allow'};}
     state.accept({revision:1,desktopEnabled:true,decisions},stamp);
-    assert.deepEqual(state.project(stamp).messages.map(r=>r.id),['f']);assert.deepEqual(state.takeAudible(stamp).map(r=>r.id),['f','mixed']);
+    assert.deepEqual(state.project(stamp).messages.map(r=>r.id),['f']);
+    assert.deepEqual(state.takeAudible(stamp).map(r=>[r.id,r.soundRanks]),[['f',['R3']],['mixed',['R2']]]);
     ss=true;assert.deepEqual(state.takeAudible(stamp),[]);assert.deepEqual(state.project(stamp).messages.map(r=>r.id),['s','muted']);
     assert.match(state.project(stamp).pinned.body,/GATE/);assert.deepEqual(state.blockedSnapshot(stamp).blocked.map(r=>r.id),['hidden']);
     assert.ok(state.raw.get('mixed').body.includes('BYBIT'));

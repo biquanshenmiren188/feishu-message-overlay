@@ -45,6 +45,40 @@ def compact_rows(rows):
     return result
 
 
+def bot_filters(account, changes=None):
+    defaults = dict(symbol='', minRank=None, strategies=[], buyExchanges=[], sellExchanges=[])
+    if changes is not None:
+        if not isinstance(changes, dict) or not changes or changes.keys() - defaults.keys():
+            raise ValueError('筛选字段无效')
+        for key, value in changes.items():
+            if key == 'symbol':
+                valid = isinstance(value, str) and len(value) <= 200
+            elif key == 'minRank':
+                valid = value is None or (type(value) is int and 0 <= value <= 9007199254740991)
+            else:
+                choices = ('FF', 'FS', 'SF', 'SS') if key == 'strategies' else (
+                    'BINANCE', 'BITGET', 'BYBIT', 'OKX', 'GATE', 'ASTER', 'HYPERLIQUID')
+                valid = (isinstance(value, list) and len(value) <= len(choices)
+                         and all(item in choices for item in value) and len(set(value)) == len(value))
+            if not valid:
+                raise ValueError('筛选值无效')
+    with account.lock:
+        previous = account.state.get('botFilters')
+        filters = {**defaults, **(previous or {})}
+        if changes and any(filters[key] != value for key, value in changes.items()):
+            filters.update(changes)
+            account.state['botFilters'] = filters
+            try:
+                account.save()
+            except Exception:
+                if previous is None:
+                    account.state.pop('botFilters', None)
+                else:
+                    account.state['botFilters'] = previous
+                raise
+        return {'filters': filters}
+
+
 def validate_subscription(value):
     from cryptography.hazmat.primitives.asymmetric import ec
     if not isinstance(value, dict):
@@ -354,6 +388,8 @@ def handler(trial):
             account = self.authorized_account()
             if account is None:
                 return self.reply(401, {'error': '请先用测试码连接'})
+            if self.path == BASE + 'api/bot-filters':
+                return self.reply(200, bot_filters(account))
             if self.path == BASE + 'api/desktop-settings' and desktop:
                 return self.reply(200, desktops.policy(account).status())
             if self.path == BASE + 'api/coin-blocks' and desktop:
@@ -411,6 +447,10 @@ def handler(trial):
                 account = self.authorized_account()
                 if account is None:
                     return self.reply(401, {'error': '请先用测试码连接'})
+                if route == 'bot-filters':
+                    if not isinstance(data.get('changes'), dict):
+                        raise ValueError('筛选字段无效')
+                    return self.reply(200, bot_filters(account, data['changes']))
                 if route == 'desktop-settings' and desktop:
                     return self.reply(200, desktops.policy(account).configure(data))
                 if route == 'edit-coins' and desktop:

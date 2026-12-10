@@ -32,12 +32,17 @@ def patch_runtime(kind, js, assets):
     # Both deployed bundles include newer copy/list/phone overlays. Preserve the
     # installed runtime, replacing just the source-level zone selector consumers.
     ss = "(window.RadarBotZone?.isSS()===true)"
-    filter_rows = ".filter(c=>(String(c.data.strategy||'').trim().toUpperCase()==='SS')===" + ss + ")"
+    filter_rows = (".filter(c=>SSFiltersReady&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===" + ss
+                   + "&&matchesBotCard(c.data,SSFilters))")
     if kind == "bot":
         render = "ze"
+        get_element, context, buffer, opened_at = "$", "Y", "me", "ni"
+        board, tools = "ne", "ot"
+        fixed_tone_hint = "金十提示音（与本机软件相同），"
         start = "function ze(){let e=Ce.defer(ze);"
         target = "function ze(zoneChanged=false){let e=!zoneChanged&&Ce.defer(ze);"
         tick, default_empty = "n=en.tick(t),i=t-tn", "当前没有活跃机会"
+        empty_status = "Ft.textContent=o?"
         js = "import {createFeedPolicy as SSZoneFeedPolicy} from " + json.dumps(assets["feed-policy.js"]) + ";\n" + js
         js = "import {createPinHistory as SSZonePinHistory} from " + json.dumps(assets["pin-history.js"]) + ";\n" + js
         pending = 'function Gi(e,{audible:t=[],emptyMessage:n="等待新的机器人消息"}={}){'
@@ -51,9 +56,13 @@ def patch_runtime(kind, js, assets):
         js = once(js, "Et=hn({element:Q,renderCard:", "Et=SSZonePinHistory({element:Q,renderCard:")
     else:
         render = "Nt"
+        get_element, context, buffer, opened_at = "y", "U", "ae", "Yn"
+        board, tools = "Xe", "On"
+        fixed_tone_hint = r"\u91D1\u5341\u63D0\u793A\u97F3\uFF08\u4E0E\u672C\u673A\u8F6F\u4EF6\u76F8\u540C\uFF09\uFF0C"
         start = "function Nt(){const __defer=__radarScroll.defer(Nt);"
         target = "function Nt(zoneChanged=false){const __defer=!zoneChanged&&__radarScroll.defer(Nt);"
         tick, default_empty = "t=Rn.tick(e),n=e-Fn", r"\u5F53\u524D\u6CA1\u6709\u6D3B\u8DC3\u673A\u4F1A"
+        empty_status = "kt.textContent=i?"
         pending = "function fn(batch,{audible=[],emptyMessage='等待新的机器人消息'}={}){"
         immediate = ("clearTimeout(Pe);O=false;j=false;fe=0;Te=false;z=null;"
                      "y('detail-content').replaceChildren();y('message-detail').close();")
@@ -64,12 +73,31 @@ def patch_runtime(kind, js, assets):
                   "function q(anchor=null,zoneChanged=false){\n if(!zoneChanged&&__radarScroll.defer(")
         js = once(js, "/radar/robot-push/feed-policy.js?v=20261028-1", assets["feed-policy.js"])
         js = once(js, "/radar/robot-push/pin-history.js?v=fa450c7c21a3", assets["pin-history.js"])
+    # Keep the existing first-read, mute, active-zone and cooldown gates.
+    # Only the buffer assigned to an eligible sound changes.
+    buffer_assignment = f"let n={context}.createBufferSource();n.buffer={buffer},"
+    fresh = f"e.filter(m=>m&&Date.parse(m.sentAt)>{opened_at})"
+    js = once(js, buffer_assignment, f"let n={context}.createBufferSource();n.buffer=audibleBuffer({context},{fresh},{buffer}),")
+    js = once(js, fixed_tone_hint, "")
+    js = once(js, f"createCardViews({board},{tools})",
+              f"createCardViews({board},{tools}),mountCardScale({board},{tools})")
+    js = ("import {mountBotSoundSettings,audibleBuffer} from " + json.dumps(assets["bot-audio.js"]) + ";\n"
+          "import {mountCardScale} from " + json.dumps(assets["card-scale.js"]) + ";\n"
+          "import {mountBotFilters,getBotFilters,botFiltersReady} from " + json.dumps(assets["bot-filters.js"]) + ";\n"
+          "import {filterActive,matchesBotCard} from " + json.dumps(assets["feed-filters.js"]) + ";\n" + js)
+    js += (f'\nmountBotSoundSettings({get_element}("sound"),()=>{context},()=>{buffer},'
+           '"./notice.wav?v=20261003m");\n'
+           'mountBotFilters(document.querySelector(".bot-zones"));\n')
     js = once(js, start, target)
     old, rest = tick.split(",", 1)
-    js = once(js, tick, old + filter_rows + "," + rest)
-    js = once(js, '"' + default_empty + '"', "(" + ss + "?'SS 专区暂无机会':'常规区暂无机会')")
+    js = once(js, tick, "SSFilters=getBotFilters(),SSFiltersReady=botFiltersReady()," + old + filter_rows + "," + rest)
+    js = once(js, empty_status + '"' + default_empty + '"',
+              empty_status.replace("=", "=!SSFiltersReady?'正在读取当前推送码的筛选设置':")
+              + "(filterActive(SSFilters)?'暂无符合筛选条件的机会':" + ss + "?'SS 专区暂无机会':'常规区暂无机会')")
     timer = "setInterval(()=>{document.hidden||" + render + "()},1e3)"
-    js = once(js, timer, "window.addEventListener('radar-bot-zone-change',()=>" + render + "(true))," + timer)
+    js = once(js, timer, "window.addEventListener('radar-bot-zone-change',()=>" + render + "(true)),"
+              "window.addEventListener('radar-bot-filters-changed',()=>{"
+              "document.querySelector('dialog.bp-dialog[open]')?.close();" + render + "(true)})," + timer)
     # Both compact/full message templates call their bundled copy. Override
     # their two template call sites with the source module, leaving other assets intact.
     summary = "$n(e)" if kind == "bot" else "Xt(e)"
@@ -92,7 +120,8 @@ def build(inputs, output):
         plan["assets"][key] = sha(raw)
         return key
 
-    names = ["bot-zone.css", "bot-zone.js", "feed-zone.js", "summary.js", "pin-history.js", "feed-policy.js", "blocked-pushes.js"]
+    names = ["bot-zone.css", "bot-zone.js", "feed-filters.js", "bot-filters.js", "feed-zone.js", "summary.js", "pin-history.js", "feed-policy.js",
+             "blocked-pushes.js", "rank-tones.js", "bot-audio.js", "card-scale.js"]
     for name in names:
         src = (SOURCE/name).read_text(encoding="utf-8")
         # Keep immutable graphs: if a patched module imports another patched

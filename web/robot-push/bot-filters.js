@@ -1,0 +1,236 @@
+const endpoint = '/radar/push-test/api/bot-filters';
+const revisionKey = 'radar-bot-filters-revision';
+const exchanges = ['BINANCE', 'BYBIT', 'BITGET', 'GATE', 'OKX', 'ASTER', 'HYPERLIQUID'];
+const strategies = ['SF', 'FS', 'FF', 'SS'];
+const empty = () => ({symbol: '', minRank: null, strategies: [], buyExchanges: [], sellExchanges: []});
+const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const eventName = 'radar-bot-filters-changed';
+let scope, view, watching = false, published = '';
+const finishing = new Map();
+
+function token() {
+  try {
+    return localStorage.getItem('radar-settings-signed-out') ? '' :
+      localStorage.getItem('radar-settings-token') || localStorage.getItem('radar-test-token') || '';
+  } catch { return ''; }
+}
+
+function current() {
+  const auth = token();
+  if (scope?.auth !== auth) {
+    const previous = scope;
+    if (previous) clearTimeout(previous.timer);
+    scope = finishing.get(auth) || {auth, filters: empty(), ready: !auth, pending: {}, busy: false, timer: null, status: ''};
+    finishing.delete(auth);
+    if (previous?.auth && (previous.busy || Object.keys(previous.pending).length)) {
+      finishing.set(previous.auth, previous);
+      if (Object.keys(previous.pending).length) void sync(previous);
+    }
+    published = '';
+    const initial = scope;
+    queueMicrotask(() => { if (scope === initial) { publish(); void sync(initial); } });
+  }
+  return scope;
+}
+
+export function getBotFilters() { return current().filters; }
+export function botFiltersReady() { return current().ready; }
+
+function publish() {
+  const {filters, ready} = scope;
+  const key = JSON.stringify([filters, ready]);
+  view?.paint();
+  if (published === key) return;
+  published = key;
+  window.dispatchEvent(new CustomEvent(eventName, {detail: {filters, ready}}));
+}
+
+// Keep unacknowledged edits through reloads, isolated by browser tab and by
+// profile. The storage key contains a digest, never the bearer credential.
+async function restoreDraft(own) {
+  if (own.checkedDraft) return;
+  own.checkedDraft = true;
+  try {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(own.auth)));
+    own.draftKey = 'radar-bot-filter-draft-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+    const draft = JSON.parse(sessionStorage.getItem(own.draftKey) || '{}');
+    const fields = empty();
+    for (const key of Object.keys(fields)) {
+      if (Object.hasOwn(draft, key)) own.pending[key] = draft[key];
+    }
+  } catch { /* A restricted storage environment still saves directly to the server. */ }
+}
+
+function storeDraft(own) {
+  if (!own.draftKey) return;
+  try {
+    const edits = {...own.sending, ...own.pending};
+    if (Object.keys(edits).length) sessionStorage.setItem(own.draftKey, JSON.stringify(edits));
+    else sessionStorage.removeItem(own.draftKey);
+  } catch { /* Keep the in-memory retry queue. */ }
+}
+
+async function sync(own) {
+  if (!own.auth || own.busy) return;
+  clearTimeout(own.timer);
+  own.busy = true;
+  await restoreDraft(own);
+  const changes = own.ready && Object.keys(own.pending).length ? own.pending : null;
+  own.sending = changes;
+  if (changes) own.pending = {};
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let ok = false;
+  try {
+    const response = await fetch(endpoint, {
+      method: changes ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + own.auth,
+        ...(changes ? {'Content-Type': 'application/json'} : {})},
+      body: changes ? JSON.stringify({changes}) : undefined,
+      cache: 'no-store', redirect: 'error', signal: controller.signal, keepalive: !!changes
+    });
+    if (!response.ok) throw Error('sync');
+    const {filters} = await response.json();
+    if (!filters || typeof filters.symbol !== 'string' ||
+        !(filters.minRank === null || Number.isSafeInteger(filters.minRank)) ||
+        !['strategies', 'buyExchanges', 'sellExchanges'].every(field => Array.isArray(filters[field]))) throw Error('format');
+    own.filters = {...filters, ...own.pending};
+    own.ready = true;
+    own.status = Object.keys(own.pending).length ? '正在保存…' : '已同步到当前推送码';
+    ok = true;
+    if (changes) {
+      try { localStorage.setItem(revisionKey, String(Date.now()) + Math.random()); } catch { /* Other tabs refresh on focus. */ }
+    }
+  } catch {
+    if (changes) own.pending = {...changes, ...own.pending};
+    own.status = own.ready ? (Object.keys(own.pending).length ? '修改尚未同步，将自动重试' : '暂时无法刷新，保留已载入的设置') :
+      '暂时无法读取当前推送码的筛选，将自动重试';
+  } finally {
+    clearTimeout(timeout);
+    own.busy = false;
+    own.sending = null;
+    storeDraft(own);
+    if (own === current()) publish();
+    if (ok && Object.keys(own.pending).length) void sync(own);
+    else if (!ok && (scope === own || Object.keys(own.pending).length)) own.timer = setTimeout(() => void sync(own), 10000);
+    else if (finishing.get(own.auth) === own) finishing.delete(own.auth);
+  }
+}
+
+function update(changes) {
+  const own = current();
+  if (!own.ready || !Object.entries(changes).some(([key, value]) => !same(own.filters[key], value))) return;
+  own.filters = {...own.filters, ...changes};
+  if (own.auth) {
+    Object.assign(own.pending, changes);
+    storeDraft(own);
+    own.status = '正在保存…';
+    clearTimeout(own.timer);
+    own.timer = setTimeout(() => void sync(own), 250);
+  }
+  publish();
+}
+
+function watch() {
+  if (watching) return;
+  watching = true;
+  const refresh = () => void sync(current());
+  const check = () => { current(); };
+  document.addEventListener('radar-profile-changing', () => { check(); queueMicrotask(check); });
+  document.addEventListener('radar-profile-ready', check);
+  window.addEventListener('storage', event => {
+    if (event.key === revisionKey || event.key === null) refresh();
+    else if (['radar-settings-signed-out', 'radar-test-token', 'radar-settings-token'].includes(event.key)) check();
+  });
+  window.addEventListener('online', refresh);
+  window.addEventListener('focus', refresh);
+  window.addEventListener('pagehide', () => { if (scope && Object.keys(scope.pending).length) void sync(scope); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  check();
+}
+
+function el(tag, text) {
+  const item = document.createElement(tag);
+  if (text) item.textContent = text;
+  if (tag === 'button') item.type = 'button';
+  return item;
+}
+
+export function mountBotFilters(host, {onChange} = {}) {
+  watch();
+  if (onChange) {
+    window.addEventListener(eventName, event => onChange(event.detail.filters, event.detail.ready));
+    onChange(getBotFilters(), botFiltersReady());
+  }
+  if (!host || document.getElementById('bot-filters-dialog')) return;
+  const open = el('button', '筛选设置'), dialog = el('dialog');
+  dialog.id = 'bot-filters-dialog';
+  dialog.className = 'rank-tones-dialog bot-filter-dialog';
+  dialog.setAttribute('aria-labelledby', 'bot-filters-title');
+  open.className = 'bot-filter-open';
+  open.setAttribute('aria-haspopup', 'dialog');
+  open.setAttribute('aria-controls', dialog.id);
+  host.append(open);
+  const header = el('div'), title = el('h2', '筛选设置'), close = el('button', '关闭');
+  title.id = 'bot-filters-title';
+  header.className = 'rank-tones-head';
+  header.append(title, close);
+  const info = el('p', '用于机器人推送、卡片、列表和新消息铃声。留空表示不限。');
+  const controls = el('fieldset'), status = el('div'), reset = el('button', '重置筛选');
+  controls.className = 'bot-filter-controls';
+  status.setAttribute('role', 'status');
+  const fields = [];
+  for (const [key, labelText] of [['symbol', '币种'], ['minRank', '最低 R 等级']]) {
+    const label = el('label', labelText), input = el('input');
+    input.id = 'bot-filter-' + key;
+    input.autocomplete = 'off';
+    label.htmlFor = input.id;
+    if (key === 'symbol') { input.placeholder = '多个币种用空格或逗号隔开'; input.maxLength = 200; }
+    else { input.type = 'number'; input.min = '0'; input.step = '1'; input.inputMode = 'numeric'; input.placeholder = '不限'; }
+    input.addEventListener('input', () => {
+      if (!input.validity.valid) return;
+      const value = key === 'symbol' ? input.value : input.value === '' ? null : Number(input.value);
+      if (key === 'minRank' && value !== null && !Number.isSafeInteger(value)) return;
+      update({[key]: value});
+    });
+    controls.append(label, input);
+    fields.push(f => { const text = String(f[key] ?? ''); if (input.value !== text) input.value = text; });
+  }
+  for (const [key, label, values] of [['strategies','策略',strategies], ['buyExchanges','买入交易所',exchanges], ['sellExchanges','卖出交易所',exchanges]]) {
+    const group = el('fieldset'), legend = el('legend', label);
+    group.className = 'bot-filter-options';
+    group.append(legend);
+    for (const value of values) {
+      const option = el('label'), checkbox = el('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = value;
+      checkbox.setAttribute('aria-label', label + ' ' + value);
+      option.append(checkbox, el('span', value === 'HYPERLIQUID' ? 'HL' : value));
+      group.append(option);
+      checkbox.addEventListener('change', () => {
+        const checked = [...group.querySelectorAll('input:checked')].map(input => input.value);
+        update({[key]: checked});
+      });
+      fields.push(f => { checkbox.checked = f[key].includes(value); });
+    }
+    controls.append(group);
+  }
+  const footer = el('div');
+  footer.className = 'bot-filter-footer';
+  footer.append(reset, status);
+  dialog.append(header, info, controls, footer);
+  document.body.append(dialog);
+  view = {paint() {
+    const own = current(), filters = own.filters;
+    const count = Object.keys(filters).filter(key => Array.isArray(filters[key]) ? filters[key].length : filters[key] !== null && filters[key] !== '').length;
+    open.textContent = count ? '筛选设置 · ' + count : '筛选设置';
+    controls.disabled = !own.ready;
+    reset.disabled = !count || !own.ready;
+    fields.forEach(paint => paint(filters));
+    status.textContent = own.auth ? (own.status || '正在读取当前推送码的筛选…') : '当前页生效。连接推送码后可跨设备保存。';
+  }};
+  view.paint();
+  open.addEventListener('click', () => { if (!dialog.open) { view.paint(); dialog.showModal(); void sync(current()); } });
+  close.addEventListener('click', () => { if (Object.keys(current().pending).length) void sync(scope); dialog.close(); });
+  dialog.addEventListener('close', () => open.focus({preventScroll: true}));
+  reset.addEventListener('click', () => update(empty()));
+}
