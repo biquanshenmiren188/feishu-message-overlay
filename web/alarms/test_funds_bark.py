@@ -270,6 +270,75 @@ class FundsTests(unittest.TestCase):
                     self.assertEqual(body['level'],'critical')
                     self.assertEqual(body['call'],'1')
 
+    def send_reserve_batch(self, rule, mode):
+        with patch.object(server,'build_opener') as make:
+            make.return_value.open.return_value.__enter__.return_value.read.return_value=b'{"code":200}'
+            devices=set()
+            for _ in range(2):
+                event=self.store.claim()
+                self.assertEqual(event['rule_id'],rule)
+                self.assertEqual(event['profile'],OWNER)
+                devices.add(event['fingerprint'])
+                event['secret']=self.store.cipher.encrypt(b'fixture').decode()
+                server.send_event(self.store,event)
+                body=json.loads(make.return_value.open.call_args.args[0].data)
+                self.assertIn('调拨库余额',body['title'])
+                self.assertEqual(body['level'],mode)
+                if mode=='critical':
+                    self.assertEqual((body.get('call'),body.get('volume')),('1',5))
+                else:
+                    self.assertNotIn('call',body)
+                    self.assertNotIn('volume',body)
+            self.assertEqual(len(devices),2)
+            self.assertIsNone(self.store.claim())
+
+    def test_reserve_test_previews_unsaved_mode_without_enabling(self):
+        rule=funds.RESERVE_RULE
+        original=funds.settings(self.store)
+        for invalid in ('critical-once',None,'',{},False):
+            with self.assertRaises(ValueError):
+                funds.settings(self.store,{'test':rule,'mode':invalid})
+        with patch('time.time',return_value=self.now):
+            for mode in ('critical','active'):
+                self.assertEqual(funds.settings(self.store,{'test':rule,'mode':mode}),{'queued':2})
+                self.send_reserve_batch('test',mode)
+            for mode in ('critical','active'):
+                with self.assertRaisesRegex(ValueError,'每分钟'):
+                    funds.settings(self.store,{'test':rule,'mode':mode})
+        with patch('time.time',return_value=self.now+60):
+            self.assertEqual(funds.settings(self.store,{'test':rule,'mode':'critical'}),{'queued':2})
+            self.send_reserve_batch('test','critical')
+        self.assertEqual(funds.settings(self.store),original)
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM funds_reserve_alerts').fetchone()[0],0)
+        with self.store.db:
+            self.store.db.execute('DELETE FROM devices WHERE profile=?',(OWNER,))
+        with self.assertRaisesRegex(ValueError,'绑定 Bark'):
+            funds.settings(self.store,{'test':rule,'mode':'critical'})
+
+    def test_reserve_atomic_mode_save_and_live_delivery(self):
+        rule=funds.RESERVE_RULE
+        values={'enabled':True,'thresholdWbtc':'2','mode':'critical'}
+        before=funds.settings(self.store)
+        for invalid in (dict(values,thresholdWbtc=''),dict(values,mode='critical-once')):
+            with self.assertRaises(ValueError):
+                funds.settings(self.store,{'reserveBalance':invalid})
+        self.assertEqual(funds.settings(self.store),before)
+        with patch('time.time',return_value=self.now):
+            saved=funds.settings(self.store,{'reserveBalance':values})
+        self.assertEqual(saved['reserveBalance'],dict(enabled=True,thresholdWbtc='2'))
+        self.assertEqual(saved['modes'],{**before['modes'],rule:'critical'})
+        self.reserve(1,'100000000')
+        self.assertEqual(self.set_reserve(True,'2',1)['modes'][rule],'critical')
+        self.reserve(2,'200000000')
+        with patch('time.time',return_value=self.now+3):
+            self.send_reserve_batch(rule,'critical')
+        self.reserve(4,'100000000')
+        with patch('time.time',return_value=self.now+5):
+            funds.settings(self.store,{'reserveBalance':dict(values,mode='active')})
+        self.reserve(6,'300000000')
+        with patch('time.time',return_value=self.now+7):
+            self.send_reserve_batch(rule,'active')
+
     def test_close_withdraw_only_on_confirmed_transition_after_opt_in(self):
         rule = 'funds-withdraw-closed'
         base = int(self.now) - 20
