@@ -331,7 +331,14 @@ for (const [engine,width,height,entry] of [
     const firstRow = cards.filter(rect => Math.abs(rect.top-cards[0].top)<1);
     const tails = Array.from(board.querySelectorAll('.bp-card-foot')).slice(0,firstRow.length)
       .map(el => el.getBoundingClientRect().bottom);
-    return {title:textWidth('.bp-board .bp-card h2'), feed:textWidth('#feed time'),
+    const title = board.querySelector('.bp-card h2');
+    const ruler = document.createElement('span');
+    ruler.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:100px;height:1px';
+    title.append(ruler);
+    const rulerWidth = ruler.getBoundingClientRect().width;
+    ruler.remove();
+    return {title:textWidth('.bp-board .bp-card h2'), fontSize:parseFloat(getComputedStyle(title).fontSize),
+      ruler:rulerWidth, feed:textWidth('#feed time'),
       card:cards[0].width, board:board.getBoundingClientRect().width, fullRow:firstRow.length<cards.length,
       rightGap:board.getBoundingClientRect().right-firstRow.at(-1).right,
       rowHeightRange:Math.max(...firstRow.map(r=>r.height))-Math.min(...firstRow.map(r=>r.height)),
@@ -365,7 +372,17 @@ for (const [engine,width,height,entry] of [
     }
     assert.ok(await smaller.isDisabled());
     const minimum = await measure();
-    assert.ok(Math.abs(minimum.title - before.title / 2)<1,JSON.stringify({width,minimum,before}));
+    const minHint = JSON.stringify({width,view,minimum,before});
+    assert.ok(Math.abs(minimum.ruler - 50)<.2,minHint);
+    assert.ok(minimum.outside<=1 && minimum.paneOverflow<=1,minHint);
+    // WebKit can retain its 9px minimum for a 15px heading even at 50% zoom.
+    // Measure the physical geometry separately and require the observed text
+    // size to agree with the font size the engine actually resolved.
+    const minimumFont = minimum.fontSize / 2;
+    if (Math.abs(minimumFont - before.fontSize / 2)>=.2) {
+      assert.ok(engine==='webkit' && before.fontSize / 2<9 && Math.abs(minimumFont-9)<.2,minHint);
+    }
+    assert.ok(Math.abs(minimum.title - before.title * minimumFont / before.fontSize)<1,minHint);
     const screenshots = process.env.BOT_ZONE_SCREENSHOTS;
     if (view==='卡片' && screenshots && [1512,393].includes(width)) {
       await quick.scrollIntoViewIfNeeded();
@@ -378,6 +395,7 @@ for (const [engine,width,height,entry] of [
       await bigger.click();
       assert.equal(await readout.textContent(),percent+'%');
       const after = await measure(), hint = JSON.stringify({width,view,percent,before,after});
+      assert.ok(Math.abs(after.ruler-percent)<.2,hint);
       assert.ok(Math.abs(after.title - before.title * percent / 100) < 1,hint);
       if (view==='卡片') {
         assert.ok(after.card >= previousCard-2,hint);
