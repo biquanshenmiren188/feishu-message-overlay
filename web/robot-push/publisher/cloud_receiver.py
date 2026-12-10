@@ -45,6 +45,13 @@ class CloudReceiver:
             self.verified=event.get('verified') is True
             self.groups=groups if self.verified else []
             allowed={g['groupId'] for g in self.groups}
+            stock=p.stock_history
+            was_available=stock.available
+            stock.membership(self.groups,self.verified)
+            if stock.available and not was_available:
+                with p.db:
+                    for m in [*reversed(p.normal.values()),p.pin]:
+                        if m:stock.remember(m,utc(m['sentAt']))
             p.normal={k:m for k,m in p.normal.items() if m['groupId'] in allowed}
             if p.pin and p.pin['groupId'] not in allowed:p.pin=None
         elif kind=='status':self.connected=event.get('connected') is True
@@ -55,9 +62,11 @@ class CloudReceiver:
             p.db.execute('DELETE FROM cloud_seen WHERE accepted<?',(now-1800,))
             if p.db.execute('SELECT 1 FROM cloud_seen WHERE id=?',(m['id'],)).fetchone():p.duplicates+=1;return
             if p.db.execute('SELECT count(*) FROM cloud_seen').fetchone()[0]>=10000:raise ValueError('bounded_dedup_limit')
-            p.db.execute('INSERT INTO cloud_seen VALUES (?,?)',(m['id'],now));p.db.commit()
+            with p.db:
+                p.db.execute('INSERT INTO cloud_seen VALUES (?,?)',(m['id'],now))
+                p.stock_history.remember(m,utc(m['sentAt']))
             if m['groupId']==p.pin_group:
-                p.pin_history.remember(m,utc(m['sentAt']))
+                p.pin_history.remember(m,utc(m['sentAt']),stock_group=p.stock_history.group)
                 if p.pin is None or utc(m['sentAt'])>=utc(p.pin['sentAt']):p.pin=m
             else:p.normal[m['id']]=m
             p.accepted+=1
@@ -100,14 +109,16 @@ class CloudReceiver:
                 if now-self.last_write>=20:self.publisher.write(True,now);self.last_write=now
         except Exception:
             self.stop_child();self.connected=False;self.verified=False;self.groups=[]
+            self.publisher.stock_history.membership([],False)
             self.publisher.write(False,now);self.retry_at=now+self.retry_delay;self.retry_delay=min(60,self.retry_delay*2)
 
     def history(self):
         p=self.publisher
         if not self.verified:raise Rejected(503,'history_source_unverified')
-        if not p.pin_group:return {'messages':[],'currentId':None,'limit':5}
+        stock_group=p.stock_history.group if p.stock_history.available else ''
+        if not p.pin_group:return {'messages':[],'currentId':None,'limit':5,'usStockGroupId':stock_group}
         if p.pin_group not in {g['groupId'] for g in self.groups}:raise Rejected(403,'pin_source')
-        return {'messages':p.pin_history.rows(p.pin_group),'currentId':p.pin['id'] if p.pin else None,'limit':5}
+        return {'messages':p.pin_history.rows(p.pin_group),'currentId':p.pin['id'] if p.pin else None,'limit':5,'usStockGroupId':stock_group}
 
     def state(self):
         p=self.publisher

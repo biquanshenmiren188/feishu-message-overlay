@@ -120,7 +120,7 @@ class DesktopRules:
     def rows(message, now):
         return desktop_rows(message,now)
 
-    def decision(self, channel, identity, rows, now, oi_evidence=None, *, record=True):
+    def decision(self, channel, identity, rows, now, oi_evidence=None, *, record=True, group_id=None):
         if channel=='desktop' and rows and all(r.get('aggregate') for r in rows) and len(rows)>1:
             outcomes=[self.decision(channel,identity,[row],now,record=False) or 'allow' for row in rows]
             if 'allow' in outcomes:return None
@@ -161,6 +161,8 @@ class DesktopRules:
             self.data['seen'][key]=now
             row=rows[0] if rows else {}
             self.data['history'].insert(0,dict(id=hashlib.sha256(key.encode()).hexdigest(),channel=channel,action=action,at=now,messageAt=row.get('at'),coin=row.get('coin','未识别组合'),mode=row.get('mode',''),buy=row.get('buy',''),sell=row.get('sell',''),rank=row.get('rank',''),value=row.get('value',''),reasons=reasons,revision=self.data['revision']))
+            if channel=='desktop' and isinstance(group_id,str) and re.fullmatch(r'[0-9a-f]{64}',group_id):
+                self.data['history'][0]['groupId']=group_id
             self.data['history']=self.data['history'][:200]
         return action
 
@@ -277,8 +279,7 @@ class DesktopRules:
             if feed is None:
                 feed=json.loads(self.feed.read_text(encoding='utf-8'))
             if not isinstance(feed,dict) or not isinstance(feed.get('messages'),list):raise ValueError('feed_source_unavailable')
-            messages=feed['messages'][:1000]
-            if feed.get('pinned') is not None:messages=[*messages,feed['pinned']]
+            messages=self.feed_messages(feed)
             now=time.time();decisions={}
             for message in messages:
                 fingerprint=self.message_fingerprint(message)
@@ -288,15 +289,23 @@ class DesktopRules:
                 decisions[identity]=dict(action=action,fingerprint=fingerprint)
             return dict(revision=self.data['revision'],desktopEnabled=self.data['desktop']['settings']['notify_enabled'],decisions=decisions)
 
+    @staticmethod
+    def feed_messages(feed):
+        rows=list(feed.get('messages',[])[:1000])
+        group=feed.get('usStockGroupId')
+        if isinstance(group,str) and re.fullmatch(r'[0-9a-f]{64}',group):
+            rows.extend(m for m in feed.get('usStockMessages',[])[:30] if isinstance(m,dict) and m.get('groupId')==group)
+        if feed.get('pinned') is not None:rows.append(feed['pinned'])
+        return {m['id']:m for m in rows if isinstance(m,dict) and isinstance(m.get('id'),str)}.values()
+
     def evaluate(self):
         with self.lock:
             now=time.time();self.last_seen=now
-            feed=json.loads(self.feed.read_text());messages=list(feed.get('messages',[]))
-            if feed.get('pinned'):messages.append(feed['pinned'])
+            feed=json.loads(self.feed.read_text());messages=self.feed_messages(feed)
             result=dict(revision=self.data['revision'],messages={},cards={},desktopEnabled=self.data['desktop']['settings']['notify_enabled'],cardsEnabled=self.data['cards']['settings']['notify_enabled'])
             before=len(self.data['seen'])
-            for m in messages[:101]:
-                action=self.decision('desktop',m['id'],self.rows(m,now),now)
+            for m in messages:
+                action=self.decision('desktop',m['id'],self.rows(m,now),now,group_id=m.get('groupId'))
                 if action:result['messages'][m['id']]=action
             try:envelope=json.loads(self.cards.read_text())
             except (OSError,ValueError,AttributeError):envelope={}

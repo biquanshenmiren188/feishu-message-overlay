@@ -11,8 +11,9 @@ try { playwright = createRequire(import.meta.url)('playwright'); }
 catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 
 function syntheticPush() {
+  const stockGroup='2'.repeat(64);
   const ports = [];
-  let serial = 0, pinned = null;
+  let serial = 0, pinned = null, stockAvailable = true, stockRows = true;
   const extraMessages = [];
   window.zoneSoundStarts = 0;
   window.playedTones = [];
@@ -29,19 +30,34 @@ function syntheticPush() {
     };
   }
   const message = (id, strategy, time) => ({
-    id, groupId:'ordinary', senderType:'bot', title:`ZETA | ${strategy} R1 | 盘口差 +1.12% | GT→BG`,
+    id, groupId:'1'.repeat(64), senderType:'bot', title:`ZETA | ${strategy} R1 | 盘口差 +1.12% | GT→BG`,
     body:'盘口差 +0.54%', sentAt:time, actions:[]
   });
   function data(channel) {
     const time = new Date(Date.now() + serial).toISOString();
     if (channel === 'feed') {
       const messages = [message('ordinary-ff','FF',time),message('ordinary-ss','SS',time)];
+      // The receiver publishes an opaque group digest. Identical words in a
+      // different group must not change where an opportunity is displayed.
+      messages.push({...message('ordinary-same-title','',time),title:'美股机会推送',body:'NVDA 盘前机会'});
+      const usStockMessages=[
+        {...message('stock-freeform','',time),groupId:stockGroup,title:'美股机会推送',
+          body:'NVDA 盘前机会\n成交量放大\n观察开盘价\n完整原文第四行'},
+        {...message('stock-ss','SS',time),groupId:stockGroup},
+        {...message('stock-user','',time),groupId:stockGroup,senderType:'user',body:'个人聊天'}
+      ];
       if (window.denseCardFixture) for (const [i,asset] of ['FET','EDEN','XEC','BLUR','LYN','MOVR'].entries()) {
         messages.push({...message('dense-message-'+asset,'FF',time),
           title:`${asset} | FF R${i%4} | 盘口差 +0.82% | GT→BG`});
       }
       if (serial) messages.push(message('next-ss','SS',time));
-      return {messages:messages.concat(extraMessages),pinned,sourceConnected:true,updatedAt:time};
+      // A recent stock message can occur in both windows. Older stock rows
+      // are still available after leaving the shared feed's latest 30.
+      const aggregate=messages.concat(usStockMessages[1],extraMessages);
+      return {messages:stockAvailable && stockRows?aggregate:aggregate.filter(m=>m.groupId!==stockGroup),pinned,
+        usStockGroupId:stockAvailable?stockGroup:'',
+        usStockMessages:stockAvailable && stockRows?usStockMessages.concat(extraMessages.filter(m=>m.groupId===stockGroup)):[],
+        sourceConnected:true,updatedAt:time};
     }
     const active = ['FF','SF','SS'].map(strategy => ({
       id:'card-'+strategy, strategy, asset:'ZETA', pair:'pair-'+strategy, enteredAt:time, updatedAt:time,
@@ -80,13 +96,18 @@ function syntheticPush() {
     for (const name of port.channels) queueMicrotask(()=>port.onmessage?.({data:{type:'data',name,data:data(name)}}));
   }
   window.nextZoneSnapshot = () => {serial++;ports.forEach(send);};
+  window.setStockAvailable = (value,hasRows=true) => {stockAvailable=value;stockRows=hasRows;ports.forEach(send);};
   window.nextZonePin = value => {pinned=value;ports.forEach(send);};
-  window.nextOrdinaryTone = (id,rank,asset='ZETA',strategy='FF') => {
-    extraMessages.push({...message(id,strategy,new Date().toISOString()),title:rank
-      ? rank+' +0.51%｜'+asset+'｜'+strategy+'｜P75 +0.50%｜GT→BG' : '市场公告'});
+  window.nextOrdinaryTone = (id,rank,asset='ZETA',strategy='FF',stock=false) => {
+    const item=message(id,strategy,new Date().toISOString());
+    if (stock) item.groupId=stockGroup;
+    item.title=rank ? rank+' +0.51%｜'+asset+'｜'+strategy+'｜P75 +0.50%｜GT→BG' : '市场公告';
+    extraMessages.push(item);
     ports.forEach(send);
   };
-  localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,seconds:5,sound:false}));
+  if (!localStorage.getItem('robot-push-ui')) {
+    localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,seconds:5,sound:false}));
+  }
 }
 
 for (const [engine,width,height,entry] of [
@@ -122,6 +143,7 @@ for (const [engine,width,height,entry] of [
   });
   const base=`https://leida.shenmiren.work/radar/${entry}/`;
   const ss=page.getByRole('link',{name:'SS 现货专区',exact:true}), general=page.getByRole('link',{name:'常规推送',exact:true});
+  const stocks=page.getByRole('link',{name:'美股专区',exact:true});
   async function verifyZone(spot){
     const expected=spot?'SS':'FF';
     await page.locator(`.bp-card[data-id="card-${expected}"]`).waitFor();
@@ -135,6 +157,7 @@ for (const [engine,width,height,entry] of [
     const cardIds=await page.locator('.bp-board .bp-card').evaluateAll(nodes=>nodes.map(el=>el.dataset.id).sort());
     assert.deepEqual(cardIds,spot?['card-SS']:['card-FF','card-SF']);
     assert.equal(await page.locator('#feed [data-id="ordinary-'+(spot?'ff':'ss')+'"]').count(),0);
+    assert.equal(await page.locator('#feed [data-id^="stock-"]').count(),0);
     assert.equal(await page.locator('.bp-count').textContent(),spot?'1 ACTIVE':'2 ACTIVE');
     assert.equal(await (spot?ss:general).getAttribute('aria-current'),'page');
     const box=await ss.boundingBox();
@@ -158,6 +181,80 @@ for (const [engine,width,height,entry] of [
   assert.match(await summary.innerText(),/R1 及以上/);
   assert.match(await summary.innerText(),/本区消息、卡片和列表/);
   assert.match(await summary.innerText(),/开启本页提示音后，只有符合条件的新消息才响/);
+  async function verifyStocks() {
+    assert.equal(new URL(page.url()).searchParams.get('zone'),'us-stocks');
+    assert.equal(new URL(page.url()).searchParams.get('source'),'check');
+    assert.equal(await stocks.getAttribute('aria-current'),'page');
+    for (const id of ['stock-freeform','stock-ss']) {
+      const row=page.locator('#feed [data-id="'+id+'"]');
+      await row.waitFor();
+      assert.equal(await row.count(),1);
+    }
+    assert.ok((await page.locator('#feed [data-id="stock-freeform"]').innerText()).includes('NVDA 盘前机会'));
+    assert.equal(await page.locator('#feed [data-id^="ordinary-"], #feed [data-id="stock-user"], #pinned [data-id]').count(),0);
+    assert.ok(await quick.isHidden());
+    assert.ok(await page.locator('#basis-pane').isHidden());
+    const layout=await page.evaluate(()=>{
+      const main=document.querySelector('main'), style=getComputedStyle(main);
+      return {width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,
+        pane:document.querySelector('.feed-pane').getBoundingClientRect().width,
+        available:main.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)};
+    });
+    assert.ok(Math.abs(layout.pane-layout.available)<2 && layout.scrollWidth<=layout.width+1,JSON.stringify(layout));
+    for (const link of [general,ss,stocks]) {
+      const box=await link.boundingBox();
+      assert.ok(box && box.x>=0 && box.x+box.width<=width+1 && box.height>=(width<1000?44:30),JSON.stringify(box));
+    }
+  }
+  async function pushSource(id,{stock=false,strategy='FF',rank='R2'}={}) {
+    await page.evaluate(({id,stock,strategy,rank})=>new Promise(resolve=>{
+      document.addEventListener('radar-feed-policy-snapshot',()=>resolve(),{once:true});
+      window.nextOrdinaryTone(id,rank,'ZETA',strategy,stock);
+    }),{id,stock,strategy,rank});
+  }
+  const stockAudio=await page.evaluate(()=>Boolean(window.AudioBufferSourceNode && (window.AudioContext || window.webkitAudioContext)));
+  if (stockAudio) {
+    await page.locator('#sound').click();
+    await page.waitForFunction(()=>document.querySelector('#sound').dataset.state==='on');
+  }
+  await pushSource('stock-while-regular',{stock:true});
+  assert.equal(await page.locator('#feed [data-id="stock-while-regular"]').count(),0);
+  await ss.click();
+  await pushSource('stock-while-spot',{stock:true,strategy:'SS'});
+  assert.equal(await page.locator('#feed [data-id="stock-while-spot"]').count(),0);
+  await stocks.click();await verifyStocks();
+  await page.locator('#feed [data-id="stock-while-spot"]').waitFor();
+  await pushSource('regular-inactive');
+  await pushSource('spot-inactive',{strategy:'SS'});
+  assert.equal(await page.locator('#feed [data-id="regular-inactive"], #feed [data-id="spot-inactive"]').count(),0);
+  assert.equal(await page.evaluate(()=>window.zoneSoundStarts),0,'only the active section may sound, switching cannot replay history');
+  await pushSource('stock-new',{stock:true,rank:null});
+  await page.locator('#feed [data-id="stock-new"]').waitFor();
+  if (stockAudio) {
+    await page.waitForFunction(()=>window.zoneSoundStarts===1);
+    await page.locator('#sound').click();
+  }
+  if (process.env.BOT_ZONE_SCREENSHOTS) {
+    await page.screenshot({path:path.join(process.env.BOT_ZONE_SCREENSHOTS,'us-stocks-'+width+'.png')});
+  }
+  await page.locator('#feed [data-id="stock-freeform"]').click();
+  const stockDetail=page.locator('#message-detail');
+  await stockDetail.waitFor();
+  assert.ok((await stockDetail.innerText()).includes('完整原文第四行'));
+  await page.goBack();await verifyZone(true);
+  assert.ok(await stockDetail.isHidden());
+  assert.equal(await minimumOne.getAttribute('aria-pressed'),'true');
+  await page.goForward();await verifyStocks();
+  await page.reload();await verifyStocks();
+  await page.evaluate(()=>window.setStockAvailable(false));
+  await page.getByText('等待飞书确认美股机会推送群',{exact:true}).waitFor();
+  assert.equal(await page.locator('#feed [data-id]').count(),0);
+  await page.evaluate(()=>window.setStockAvailable(true,false));
+  await page.getByText('等待新的美股消息',{exact:true}).waitFor();
+  assert.equal(await page.locator('#feed [data-id]').count(),0);
+  await general.click();await verifyZone(false);
+  await page.evaluate(()=>window.setStockAvailable(true));
+  await minimumOne.click();
   if (process.env.BOT_ZONE_SCREENSHOTS && [393,1512].includes(width)) {
     await quick.scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(process.env.BOT_ZONE_SCREENSHOTS,'rank-filter-'+width+'.png')});

@@ -1,13 +1,85 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ordinarySoundRanks,zoneMessage,zoneHistoricalRecords,PinSoundTracker} from './feed-zone.js';
-import {visiblePins,historySignals} from './pin-history.js';
+import {historyRows,visiblePins,historySignals} from './pin-history.js';
 import {mobileSummary} from './summary.js';
 import {FeedPolicyState,fingerprintMessage,fingerprintText} from './feed-policy.js';
 
 const stamp=Date.now(), row=(id,title,body='正文')=>({id,title,body,senderType:'bot',groupId:'ordinary',sentAt:new Date(stamp).toISOString(),actions:[]});
 const mixed={...row('mixed','🚨 强信号聚集｜SS｜2 组同时 ACTIVE',
   '最近180秒净收益均值最高 +90%\nR5｜SS｜买 GATE 现货 → 卖 BITGET 现货\n净均 +3% · ACTIVE 3s\nR2｜FF｜买 BYBIT → 卖 ASTER\n净均 +1% · ACTIVE 5s'),groupId:'pins'};
+
+test('the verified Feishu group owns its own feed, pin, history and alert even with a crypto filter',async()=>{
+  const groupId='a'.repeat(64), other='b'.repeat(64);
+  const stock=(id,title)=>({...row(id,title),groupId});
+  const feed={usStockGroupId:groupId,usStockMessages:[stock('history','盘前提醒')],messages:[row('crypto','QQQ｜SS R8'),stock('history','盘前提醒')],pinned:null};
+  const state=new FeedPolicyState(),previous=globalThis.window;
+  let section='regular';
+  globalThis.window={RadarBotZone:{current:()=>section}};
+  try{
+    state.setFilters({minRank:7});
+    state.ingest(feed,stamp);
+    assert.deepEqual(state.project(stamp).messages,[]);
+    section='ss';
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),['crypto']);
+    section='us-stocks';state.changeZone(stamp);
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),['history']);
+    assert.deepEqual(state.takeAudible(stamp),[]);
+    const next={...feed,usStockMessages:[...feed.usStockMessages,stock('eligible','QQQ｜SS R8'),stock('mute','盘中快讯'),stock('hidden','公告'),{...stock('forged','群名写在标题里'),groupId:other}],pinned:stock('stock-pin','美股收盘简报')};
+    state.reset('bound');state.ingest(next,stamp);
+    assert.deepEqual(state.project(stamp).messages,[]);
+    const decisions={};
+    for(const [id,m] of state.raw){
+      const fingerprint=await fingerprintMessage(m);
+      state.recordHash(id,fingerprintText(m),fingerprint);
+      decisions[id]={fingerprint,action:({mute:'mute',hidden:'hide'})[id]||'allow'};
+    }
+    state.accept({desktopEnabled:true,revision:1,decisions},stamp);
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),['history','eligible','mute']);
+    const pin=state.project(stamp).pinned;
+    assert.equal(pin.id,'stock-pin');
+    assert.deepEqual(visiblePins(pin,[],{minRank:7}).map(m=>m.id),['stock-pin']);
+    assert.deepEqual(state.takeAudible(stamp).map(m=>[m.id,m.soundRanks]),[['eligible',[]],['stock-pin',[]]]);
+    assert.deepEqual(state.blockedSnapshot(stamp).blocked.map(m=>m.id),['hidden']);
+    const rows=historyRows({usStockGroupId:groupId,messages:[stock('old-pin','历史原文'),mixed]});
+    assert.deepEqual(visiblePins(null,rows,{minRank:7}).map(m=>m.id),['old-pin']);
+    assert.deepEqual(visiblePins(pin,rows,{minRank:7},other),[]);
+    assert.deepEqual(visiblePins(pin,rows,{minRank:7},''),[]);
+    const hidden=[{mode:'SS',groupId},{mode:'FF',groupId:other},{mode:'SS'}];
+    assert.deepEqual(zoneHistoricalRecords(hidden,section,groupId),[hidden[0]]);
+    section='ss';state.changeZone(stamp);
+    assert.equal(state.project(stamp).pinned,null);
+    assert.deepEqual(visiblePins(null,rows).map(m=>m.id),['mixed']);
+    assert.deepEqual(zoneHistoricalRecords(hidden,section,groupId),[hidden[2]]);
+    assert.deepEqual(state.blockedSnapshot(stamp).blocked,[]);
+    assert.deepEqual(state.takeAudible(stamp),[]);
+  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+});
+
+test('stock and crypto independently retain 30 rows; revoked group and mismatched rows cannot migrate to crypto',()=>{
+  const groupId='c'.repeat(64),nextGroup='d'.repeat(64);
+  const ordinary=Array.from({length:34},(_,n)=>row('regular-'+n,'普通推送'));
+  const stocks=Array.from({length:34},(_,n)=>({...row('stock-'+n,'美股推送'),groupId}));
+  const state=new FeedPolicyState(),previous=globalThis.window;
+  let section='regular';globalThis.window={RadarBotZone:{current:()=>section}};
+  try{
+    state.ingest({messages:[...ordinary,stocks[0]],usStockGroupId:groupId,usStockMessages:stocks},stamp);
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),ordinary.slice(-30).map(m=>m.id));
+    section='us-stocks';
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),stocks.slice(-30).map(m=>m.id));
+    state.ingest({messages:stocks,usStockGroupId:'',usStockMessages:stocks},stamp);
+    assert.deepEqual(state.project(stamp).messages,[]);
+    assert.equal(state.emptyMessage(stamp),'等待飞书确认美股机会推送群');
+    section='regular';
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),ordinary.slice(-30).map(m=>m.id));
+    section='us-stocks';
+    state.ingest({messages:[],usStockGroupId:nextGroup,usStockMessages:[]},stamp);
+    assert.equal(state.emptyMessage(stamp),'等待新的美股消息');
+    state.ingest({messages:stocks,pinned:stocks[0],usStockGroupId:nextGroup,usStockMessages:[...stocks,{...stocks[0],id:'verified',groupId:nextGroup}]},stamp);
+    assert.deepEqual(state.project(stamp).messages.map(m=>m.id),['verified']);
+    assert.equal(state.project(stamp).pinned,null);
+  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+});
 
 test('explicit strategy fields separate spot/spot from futures, even for coins named SS',()=>{
   for(const title of ['ZETA | SS R0 | 盘口差 +1.12%','R0 +0.24%｜ZETA｜SS','ZETA · 现现 R1']){

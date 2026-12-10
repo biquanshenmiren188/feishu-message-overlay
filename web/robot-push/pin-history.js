@@ -1,5 +1,5 @@
 import {safeUrl} from './feed-color.js?v=20261028-feed1';
-import {zoneMessage,zoneMessages} from './feed-zone.js';
+import {isStockZone,stockGroupMatches,zoneMessage,zoneMessages} from './feed-zone.js';
 import {filterBotMessage} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken as token} from './bot-filters.js';
 
@@ -9,7 +9,7 @@ export function historyRows(data){
  return data.messages.map(m=>{
   if(!m||typeof m.id!=='string'||typeof m.title!=='string'||m.title.length>1024||typeof m.body!=='string'||m.body.length>16000||!Number.isFinite(Date.parse(m.sentAt)))throw Error('置顶历史格式无效');
   if(seen.has(m.id))return null;seen.add(m.id);
-  return {headerTone:['blue','red','green','orange','purple','indigo','turquoise','yellow','grey'].includes(m.headerTone)?m.headerTone:'grey',id:m.id,title:m.title,body:m.body,sentAt:m.sentAt,current:m.id===data.currentId,actions:(Array.isArray(m.actions)?m.actions:[]).slice(0,8).filter(a=>typeof a?.label==='string'&&safeUrl(a.url)).map(a=>({label:a.label,url:a.url}))};
+  return {...(stockGroupMatches(m,data.usStockGroupId)?{sourceZone:'us-stocks',groupId:m.groupId}:{}),headerTone:['blue','red','green','orange','purple','indigo','turquoise','yellow','grey'].includes(m.headerTone)?m.headerTone:'grey',id:m.id,title:m.title,body:m.body,sentAt:m.sentAt,current:m.id===data.currentId,actions:(Array.isArray(m.actions)?m.actions:[]).slice(0,8).filter(a=>typeof a?.label==='string'&&safeUrl(a.url)).map(a=>({label:a.label,url:a.url}))};
  }).filter(Boolean).sort((a,b)=>Date.parse(b.sentAt)-Date.parse(a.sentAt));
 }
 export function historySignals(message){
@@ -24,13 +24,21 @@ export function historySignals(message){
  }
  return rows.join('\n');
 }
-export function visiblePins(current,rows,filters){
+export function visiblePins(current,rows,filters,stockGroupId){
+ if(isStockZone()){
+  filters=null;
+  if(stockGroupId!==undefined){
+   if(!stockGroupMatches(current,stockGroupId))current=null;
+   rows=rows.filter(m=>stockGroupMatches(m,stockGroupId));
+  }
+ }
  const unique=new Map(zoneMessages(rows).map(m=>filterBotMessage(m,filters)).filter(Boolean).map(m=>[m.id,m]));
- const projected=filterBotMessage(zoneMessage(current),filters);if(projected?.title.includes('强信号聚集'))unique.set(projected.id,projected);
+ const projected=filterBotMessage(zoneMessage(current),filters);if(projected&&(isStockZone()||projected.title.includes('强信号聚集')))unique.set(projected.id,projected);
  return [...unique.values()].sort((a,b)=>Date.parse(b.sentAt)-Date.parse(a.sentAt)).slice(0,5).reverse();
 }
 export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  let current=null,rows=[],identity=token(),epoch=0,controller=null,signature='',lastFetch=0,retry=null,following=true,resizing=false,lastHeight=0;
+ let stockGroupId='';
  // Two real scroll viewports: ordinary rows must never pass behind the pin.
  const board=element.parentElement;
  if(board?.id==='board')board.before(element);
@@ -45,7 +53,7 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
   if(height!==lastHeight){lastHeight=height;onLayout();}
  }
  function anchor(){if(element.scrollHeight-element.clientHeight-element.scrollTop<=2)return null;const top=element.getBoundingClientRect().top,item=[...element.children].find(n=>n.getBoundingClientRect().bottom>top+1);return item?{id:item.dataset.id,offset:item.getBoundingClientRect().top-top}:null;}
- function visible(){return botFiltersReady()?visiblePins(current,rows,getBotFilters()):[];}
+ function visible(){return isStockZone()||botFiltersReady()?visiblePins(current,rows,getBotFilters(),stockGroupId):[];}
  function render(){
   const messages=visible();
   const next=JSON.stringify(messages);if(next===signature){size();return;}
@@ -87,6 +95,10 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  const invalidate=()=>{current=null;clear();lastFetch=0;queueMicrotask(()=>void refresh());};
  document.addEventListener('radar-profile-changing',invalidate);
  document.addEventListener('radar-rules-saved',invalidate);
+ document.addEventListener('radar-feed-policy-snapshot',event=>{
+  const group=event.detail?.usStockGroupId||'';
+  if(stockGroupId!==group){stockGroupId=group;render();}
+ });
  window.addEventListener('storage',event=>{if(event.key==='radar-rules-revision')invalidate();});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
  setInterval(wake,15000);

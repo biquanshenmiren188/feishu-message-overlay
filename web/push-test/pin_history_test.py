@@ -25,6 +25,11 @@ class PinHistoryTest(unittest.TestCase):
         try:
             with patch('urllib.request.urlopen',side_effect=lambda *a,**k:io.BytesIO(json.dumps(envelope).encode())) as fetch:
                 self.assertEqual(len(get()[1]['messages']),2)
+                stock_group='e'*64
+                envelope.update(usStockGroupId=stock_group,messages=[dict(first,groupId=stock_group,title='美股收盘简报')])
+                self.assertEqual(get()[1]['usStockGroupId'],stock_group)
+                self.assertEqual(len(get()[1]['messages']),1)
+                envelope['messages']=[first,second]
                 code,value=get(self.codes[0]['token']);self.assertEqual(code,200);self.assertEqual([m['id'] for m in value['messages']],['b'*64]);self.assertEqual(value['hiddenCount'],1)
                 self.assertEqual(len(get(self.codes[1]['token'])[1]['messages']),2)
                 envelope['messages']=[dict(second,id='ordinary',title='ETH | FF | R2 +1.13%'),first]+[dict(second,id=str(n)*64) for n in range(1,7)]

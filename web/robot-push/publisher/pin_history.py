@@ -9,8 +9,8 @@ class PinHistory:
         db.execute('CREATE TABLE IF NOT EXISTS pin_history (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, sent REAL NOT NULL, payload TEXT NOT NULL)')
         db.commit()
 
-    def remember(self, message, stamp):
-        if message is None or '强信号聚集' not in message.get('title',''):
+    def remember(self, message, stamp, *, stock_group=''):
+        if message is None or ('强信号聚集' not in message.get('title','') and not (stock_group and message.get('groupId')==stock_group)):
             return
         payload = json.dumps(message, ensure_ascii=False, separators=(',', ':'))
         with self.db:

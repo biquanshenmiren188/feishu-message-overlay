@@ -21,6 +21,19 @@ class DesktopRulesTest(unittest.TestCase):
   return self.app.configure(dict(revision=state['revision'],channel=channel,settings=s,action=action))
  def test_defaults_do_not_change_delivery_or_write_settings(self):
   d=self.app.evaluate();self.assertEqual(d['messages'],{});self.assertEqual(d['cards'],{});self.assertFalse(self.app.path.exists())
+ def test_retained_stock_rules_and_history_use_the_bound_source(self):
+  group='c'*64
+  stock=dict(self.message,id='b'*64,groupId=group)
+  wrong=dict(stock,id='d'*64,groupId='f'*64)
+  feed=dict(messages=[self.message],usStockGroupId=group,usStockMessages=[stock,wrong],pinned=self.message)
+  self.feed.write_text(json.dumps(feed))
+  self.configure(action='mute',change=lambda s:s['excluded_coins'].append('BTC'))
+  expected={self.message['id'],stock['id']}
+  self.assertEqual(set(self.app.web_messages()['decisions']),expected)
+  self.assertEqual(self.app.web_messages()['decisions'][stock['id']]['action'],'mute')
+  self.assertEqual(set(self.app.evaluate()['messages']),expected)
+  history=self.app.status()['history']
+  self.assertEqual(len([r for r in history if r.get('groupId')==group]),1)
  def test_new_profile_evaluates_shared_retained_history_and_active_pair_wins(self):
   now=time.time();card=json.loads(self.cards.read_text())['snapshot']['active'][0]
   self.cards.write_text(json.dumps(dict(snapshot=dict(complete=True,active=[],retained=[dict(card=card,expiredAt=datetime.fromtimestamp(now-5,timezone.utc).isoformat())]))))

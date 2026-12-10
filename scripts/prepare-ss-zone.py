@@ -32,7 +32,7 @@ def patch_runtime(kind, js, assets):
     # Both deployed bundles include newer copy/list/phone overlays. Preserve the
     # installed runtime, replacing just the source-level zone selector consumers.
     ss = "(window.RadarBotZone?.isSS()===true)"
-    filter_rows = (".filter(c=>SSFiltersReady&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===" + ss
+    filter_rows = (".filter(c=>SSShowCards&&SSFiltersReady&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===" + ss
                    + "&&matchesBotCard(c.data,SSFilters))")
     if kind == "bot":
         render = "ze"
@@ -96,7 +96,8 @@ def patch_runtime(kind, js, assets):
            'mountBotFilters(document.querySelector(".feed-pane-title"));\n')
     js = once(js, start, target)
     old, rest = tick.split(",", 1)
-    js = once(js, tick, "SSFilters=getBotFilters(),SSFiltersReady=botFiltersReady()," + old + filter_rows + "," + rest)
+    js = once(js, tick, "SSShowCards=window.RadarBotZone?.current?.()!=='us-stocks',"
+              "SSFilters=getBotFilters(),SSFiltersReady=botFiltersReady()," + old + filter_rows + "," + rest)
     js = once(js, empty_status + '"' + default_empty + '"',
               empty_status.replace("=", "=!SSFiltersReady?'正在读取当前推送码的筛选设置':")
               + "(filterActive(SSFilters)?'暂无符合筛选条件的机会':" + ss + "?'SS 专区暂无机会':'常规区暂无机会')")

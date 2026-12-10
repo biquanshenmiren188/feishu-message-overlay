@@ -2,7 +2,14 @@
 // only select what the current BOT section can display or play.
 import {cleanSignal as clean, clusterTitle, matchesSignal, messageRanks, numberedRoute, pinRoute, pinWarning, readPinSignal, readSignalHeadline as headline} from './feed-filters.js';
 export const ordinarySoundRanks = messageRanks;
-export const isSSZone = () => globalThis.window?.RadarBotZone?.isSS() === true;
+export const currentZone = () => {
+  const zones = globalThis.window?.RadarBotZone;
+  return zones?.current?.() ?? (zones?.isSS?.() ? 'ss' : 'regular');
+};
+export const isSSZone = () => currentZone() === 'ss';
+export const isStockZone = () => currentZone() === 'us-stocks';
+export const validGroupId = id => typeof id === 'string' && /^[0-9a-f]{64}$/u.test(id);
+export const stockGroupMatches = (message, id) => validGroupId(id) && message?.groupId === id;
 
 const isSpot = mode => /^(?:SS|现现)$/iu.test(mode);
 // ACTIVE is rounded to the last printed unit (e.g. 2h 4m spans 60 seconds).
@@ -70,8 +77,12 @@ function zoneActions(actions, ss) {
     } catch { return true; }
   });
 }
-export function zoneMessage(message, ss = isSSZone()) {
+export function zoneMessage(message, section = currentZone()) {
   if (!message) return null;
+  if (section === 'us-stocks' || message.sourceZone === 'us-stocks') {
+    return section === 'us-stocks' && message.sourceZone === 'us-stocks' ? message : null;
+  }
+  const ss = section === true || section === 'ss';
   const title = clean(message.title);
   const cluster = clusterTitle.test(title);
   const namedMode = cluster ? null : headline(title).mode;
@@ -110,5 +121,10 @@ export function zoneMessage(message, ss = isSSZone()) {
   };
 }
 
-export const zoneMessages = (rows, ss = isSSZone()) => rows.map(row => zoneMessage(row, ss)).filter(Boolean);
-export const zoneHistoricalRecords = (rows, ss = isSSZone()) => rows.filter(row => isSpot(clean(row.mode)) === ss);
+export const zoneMessages = (rows, section = currentZone()) => rows.map(row => zoneMessage(row, section)).filter(Boolean);
+export const zoneHistoricalRecords = (rows, section = currentZone(), stockGroupId = '') =>
+  rows.filter(row => {
+    if (stockGroupMatches(row, stockGroupId)) return section === 'us-stocks';
+    if (section === 'us-stocks') return false;
+    return isSpot(clean(row.mode)) === (section === true || section === 'ss');
+  });

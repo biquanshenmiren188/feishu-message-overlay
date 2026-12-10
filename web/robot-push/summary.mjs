@@ -1,6 +1,14 @@
 // Deterministic presentation only. No model, external requests or invented market fields.
-export function mobileSummary(message) {
+export function mobileSummary(message, section=globalThis.RadarBotZone?.current?.()) {
   const lines=String(message.body??'').split(/\r\n|\r|\n/).map(s=>s.trim()).filter(Boolean);
+  if(section==='us-stocks'){
+    const title=String(message.title??'').trim() || '美股机会推送';
+    const body=lines[0]===title?lines.slice(1):lines;
+    const characters=Array.from(body.slice(0,3).join('\n'));
+    const truncated=body.length>3 || characters.length>280;
+    const signals=truncated?characters.slice(0,279).join('')+'…':characters.join('');
+    return {title,signals,spread:'',direction:'',metrics:'',fees:'',risk:'',warning:false,preview:signals};
+  }
   const direction=lines.find(s=>/^(买|买入|做多).*(→|->|卖|做空)/u.test(s))??'';
   const route=direction.match(/^(?:买入|买|做多)\s+(\S+).*?(?:→|➡️?|->)\s*(?:卖出|卖|做空)\s+(\S+)/u);
   const exchanges={gate:'GT','gate.io':'GT',binance:'BN',bitget:'BG',bybit:'BY',okx:'OK',aster:'AS',hyperliquid:'HY',hl:'HY',hy:'HY'};
