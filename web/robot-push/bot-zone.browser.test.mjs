@@ -118,7 +118,25 @@ for (const [engine,width,height,entry] of [
 
   await page.goto(base+'?source=check');
   await verifyZone(false);
-  if (engine==='chromium' && (width===1512 || width===320)) {
+  const checkAudio = [1512, 320, 393, 382].includes(width);
+  const canMeasureAudio = await page.evaluate(() => Boolean((window.AudioContext || window.webkitAudioContext) && window.AudioBufferSourceNode));
+  if (checkAudio && engine === 'chromium') assert.ok(canMeasureAudio, 'Chromium should expose the actual Web Audio output');
+  if (checkAudio && !canMeasureAudio) {
+    t.diagnostic('This browser build exposes no Web Audio output. Checking the sound controls and persistence.');
+    const open=page.getByRole('button',{name:'铃声设置',exact:true});
+    const settings=page.getByRole('dialog',{name:'铃声设置'});
+    await open.click();
+    assert.equal(await settings.getByLabel('R1 铃声',{exact:true}).inputValue(),'tri-tone');
+    const select=settings.getByLabel('R2 铃声',{exact:true});
+    for (const id of ['glass','mallet','echo']) await select.selectOption(id);
+    await settings.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.reload();
+    await verifyZone(false);
+    await open.click();
+    assert.equal(await select.inputValue(),'echo');
+    await settings.getByRole('button',{name:'关闭',exact:true}).click();
+  }
+  if (checkAudio && canMeasureAudio) {
     const openTones=page.getByRole('button',{name:'铃声设置',exact:true});
     const dialog=page.getByRole('dialog',{name:'铃声设置'});
     const played=()=>page.evaluate(()=>[...window.playedTones]);
@@ -129,21 +147,31 @@ for (const [engine,width,height,entry] of [
       return after.at(-1);
     };
     await openTones.click();
-    assert.equal(await dialog.getByLabel('R1 铃声',{exact:true}).inputValue(),'chime');
-    assert.equal(await dialog.getByLabel('R2 铃声',{exact:true}).inputValue(),'default');
-    await dialog.getByLabel('R2 铃声',{exact:true}).selectOption('pulse');
-    assert.deepEqual(await played(),[],'opening and configuring a tone must be silent');
+    assert.equal(await dialog.getByLabel('R1 铃声',{exact:true}).inputValue(),'tri-tone');
+    const r2Select=dialog.getByLabel('R2 铃声',{exact:true});
+    assert.equal(await r2Select.inputValue(),'default');
+    const available=await r2Select.locator('option').evaluateAll(options=>options.map(option=>option.value));
+    for (const id of ['default','chime','pulse','rise','tri-tone','glass','mallet','echo']) {
+      assert.ok(available.includes(id),id+' is available');
+    }
+    assert.deepEqual(await played(),[],'opening the settings must be silent');
     await dialog.getByRole('button',{name:'试听 R1 铃声',exact:true}).click();
     const r1Wave=await awaitSound(0);
-    await dialog.getByRole('button',{name:'试听 R2 铃声',exact:true}).click();
-    const r2Wave=await awaitSound(1);
-    assert.notEqual(r1Wave,r2Wave,'the two previews must have distinct waveforms');
+    const previews=new Map([['tri-tone',r1Wave]]);
+    for (const id of ['default','glass','mallet','echo']) {
+      await r2Select.selectOption(id);
+      assert.equal((await played()).length,previews.size,'selecting a tone must be silent');
+      await dialog.getByRole('button',{name:'试听 R2 铃声',exact:true}).click();
+      previews.set(id,await awaitSound(previews.size));
+    }
+    assert.equal(new Set(previews.values()).size,5,'each new sound differs from the others and the ordinary alert');
+    const r2Wave=previews.get('echo');
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false','preview does not enable notifications');
     await page.reload();
     await verifyZone(false);
     await openTones.click();
-    assert.equal(await dialog.getByLabel('R2 铃声',{exact:true}).inputValue(),'pulse','R2 persists after reload');
+    assert.equal(await r2Select.inputValue(),'echo','R2 persists after reload');
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     assert.deepEqual(await played(),[],'reload should not play existing messages');
     await page.locator('#sound').click();
@@ -163,8 +191,7 @@ for (const [engine,width,height,entry] of [
     };
     await ordinary('ordinary-default-tone',null);
     const normalWave=await awaitSound(0);
-    assert.notEqual(normalWave,r1Wave);
-    assert.notEqual(normalWave,r2Wave);
+    assert.equal(normalWave,previews.get('default'),'ordinary push plays the ordinary previewed sound');
     await page.waitForTimeout(2050);
     await ordinary('ordinary-r1-tone','R1');
     assert.equal(await awaitSound(1),r1Wave,'ordinary R1 uses its own previewed sound');
@@ -260,35 +287,52 @@ for (const [engine,width,height,entry] of [
   await detail.waitFor();
   await page.goBack();await verifyZone(false);
   assert.equal(await detail.count(),0,'returning to regular must close the previous SS card detail');
-  const scale = page.getByLabel('卡片和列表缩放');
+  const scale = page.getByRole('group',{name:'卡片和列表缩放'});
+  const smaller = scale.getByRole('button',{name:'缩小卡片和列表'});
+  const bigger = scale.getByRole('button',{name:'放大卡片和列表'});
+  const readout = scale.getByLabel('当前缩放比例');
   const measure = () => page.evaluate(() => {
-    const size = parent => {
-      const probe = document.createElement('span');
-      probe.style.cssText = 'position:absolute;inline-size:40px;block-size:10px;visibility:hidden';
-      parent.append(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
+    const textWidth = selector => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(selector));
+      return range.getBoundingClientRect().width;
     };
-    const pane = document.querySelector('#basis-pane');
-    return {card:size(pane.querySelector('.bp-card')), feed:size(document.querySelector('#feed')),
+    const pane = document.querySelector('#basis-pane'), board = pane.querySelector('.bp-board');
+    return {title:textWidth('.bp-board .bp-card h2'), feed:textWidth('#feed time'),
+      card:board.querySelector('.bp-card').getBoundingClientRect().width, board:board.getBoundingClientRect().width,
       outside: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
       paneOverflow: Math.max(0, pane.scrollWidth - pane.clientWidth)};
   });
-  const before = await measure();
-  assert.equal(await scale.inputValue(),'100');
-  for (const [view,percent] of [['卡片',70],['列表',150]]) {
+  assert.equal(await readout.textContent(),'100%');
+  assert.equal(await scale.locator('select').count(),0);
+  // Wide layouts used to switch from three to four columns at 110%, shrinking
+  // the whole card even though the font got larger.
+  if (width===1512) await page.setViewportSize({width:2800,height});
+  for (const view of ['卡片','列表']) {
     await page.getByRole('button',{name:view,exact:true}).click();
-    await scale.selectOption(String(percent));
-    const after = await measure();
-    assert.ok(Math.abs(after.card - before.card * percent / 100) < 1, JSON.stringify(after));
-    assert.equal(after.feed,before.feed,'机器人推送保持原比例');
-    assert.ok(after.outside <= before.outside + 1 && after.paneOverflow <= before.paneOverflow + 1,
-      JSON.stringify({width,view,percent,before,after}));
+    const before = await measure();
+    for (const percent of [90,80,70]) {
+      await smaller.click();
+      assert.equal(await readout.textContent(),percent+'%');
+    }
+    assert.ok(await smaller.isDisabled());
+    for (const percent of [80,90,100,110,125,150]) {
+      await bigger.click();
+      assert.equal(await readout.textContent(),percent+'%');
+      const after = await measure(), hint = JSON.stringify({width,view,percent,before,after});
+      assert.ok(Math.abs(after.title - before.title * percent / 100) < 1,hint);
+      if (view==='卡片') assert.ok(Math.abs(after.card - Math.min(after.board,before.card * percent / 100)) < 2,hint);
+      assert.ok(Math.abs(after.feed - before.feed) < .2,'机器人推送保持原比例');
+      assert.ok(after.outside <= before.outside + 1 && after.paneOverflow <= before.paneOverflow + 1,hint);
+    }
+    assert.ok(await bigger.isDisabled());
+    if (view==='卡片') for (const percent of [125,110,100]) {
+      await smaller.press('Enter'); assert.equal(await readout.textContent(),percent+'%');
+    }
   }
   await page.reload();
   await page.locator('.bp-board .bp-card').first().waitFor();
-  assert.equal(await scale.inputValue(),'150');
-  await scale.selectOption('100');
+  assert.equal(await readout.textContent(),'150%');
+  assert.ok(await bigger.isDisabled());
   assert.deepEqual(errors,[]);
 });
