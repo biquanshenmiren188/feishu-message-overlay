@@ -1,5 +1,7 @@
 import {FeedStore} from './feed-color.js?v=20261028-feed1';
-import {isSSZone,PinSoundTracker,zoneMessage,zoneMessages} from './feed-zone.js';
+import {isSSZone,ordinarySoundRanks,PinSoundTracker,zoneMessage,zoneMessages} from './feed-zone.js';
+import {filterBotMessage,filterActive,matchesSignal} from './feed-filters.js';
+import {getBotFilters,botFiltersReady} from './bot-filters.js';
 
 export const DECISION_TTL=10000;
 export function fingerprintText(message){
@@ -15,8 +17,10 @@ export async function fingerprintMessage(message){
 // Keep the public source separately from its visible projection. Removing a row
 // from the projection must not mark it permanently consumed by FeedStore.seen.
 export class FeedPolicyState {
-  constructor(){this.raw=new Map();this.source=new FeedStore();this.hashes=new Map();this.observed=new Set();this.pendingSound=new Set();this.pinSounds=new PinSoundTracker();this.zoneSince=-Infinity;this.started=false;this.reset('');}
+  constructor(){this.raw=new Map();this.source=new FeedStore();this.hashes=new Map();this.observed=new Set();this.pendingSound=new Map();this.pinSounds=new PinSoundTracker();this.zoneSince=-Infinity;this.started=false;this.reset('');}
   changeZone(now){this.zoneSince=now;this.pendingSound.clear();}
+  setFilters(filters,ready=true){this.filters=filters;this.filtersReady=ready;this.pendingSound.clear();}
+  projectMessage(message){return this.filtersReady===false?null:filterBotMessage(zoneMessage(message),this.filters);}
   reset(token){this.token=token;this.invalidate();}
   invalidate(){this.data=null;this.receivedAt=0;this.pendingSound.clear();}
   ingest(batch,now=Date.now()){
@@ -30,15 +34,18 @@ export class FeedPolicyState {
     if(next.pinned)raw.set(next.pinned.id,pinned);
     for(const [id,message] of raw){
       if(!this.observed.has(id)){
-        const zones=this.pinSounds.observe(message);
-        if(this.started&&Date.parse(message.sentAt)>=this.zoneSince&&(!zones||zones.has(isSSZone())))this.pendingSound.add(id);
+        const changesByZone=this.pinSounds.observe(message);
+        if(this.started&&this.filtersReady!==false&&Date.parse(message.sentAt)>=this.zoneSince){
+          const changed=changesByZone?.get(isSSZone());
+          if(!changesByZone||changed)this.pendingSound.set(id,changed);
+        }
       }
       this.observed.add(id);
       if(this.hashes.get(id)?.text!==fingerprintText(message))this.hashes.delete(id);
     }
     if(this.observed.size>100)this.observed=new Set(raw.keys());
     for(const id of this.hashes.keys())if(!raw.has(id))this.hashes.delete(id);
-    for(const id of this.pendingSound)if(!raw.has(id))this.pendingSound.delete(id);
+    for(const id of this.pendingSound.keys())if(!raw.has(id))this.pendingSound.delete(id);
     this.started=true;this.raw=raw;this.source=next;
   }
   recordHash(id,text,hash){if(hash&&this.raw.has(id)&&fingerprintText(this.raw.get(id))===text)this.hashes.set(id,{text,hash});}
@@ -55,7 +62,7 @@ export class FeedPolicyState {
   }
   project(now){
     const visible=message=>['public','allow','mute'].includes(this.outcome(message,now));
-    return {messages:zoneMessages(this.source.messages.filter(visible)),pinned:this.source.pinned&&visible(this.source.pinned)?zoneMessage(this.source.pinned):null};
+    return {messages:this.source.messages.filter(visible).map(message=>this.projectMessage(message)).filter(Boolean),pinned:this.source.pinned&&visible(this.source.pinned)?this.projectMessage(this.source.pinned):null};
   }
   blockedSnapshot(now){
     const ready=!!this.token&&!!this.data&&now-this.receivedAt<DECISION_TTL;
@@ -67,23 +74,32 @@ export class FeedPolicyState {
     for(const message of [...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])]){
       if(!this.pendingSound.has(message.id))continue;
       const action=this.outcome(message,now);if(action==='pending')continue;
-      this.pendingSound.delete(message.id);if(['public','allow'].includes(action))audible.push(message);
+      const changed=this.pendingSound.get(message.id);
+      this.pendingSound.delete(message.id);
+      if(!['public','allow'].includes(action))continue;
+      const projected=this.projectMessage(message);
+      if(!projected)continue;
+      const ranks=changed?[...new Set(changed.filter(row=>matchesSignal(row,this.filters)).map(row=>row.rank))]:ordinarySoundRanks(projected);
+      if(!changed||ranks.length)audible.push({...projected,soundRanks:ranks});
     }
-    return zoneMessages(audible);
+    return audible;
   }
   emptyMessage(now){
     const waiting=isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
-    if(!this.token)return waiting;
+    if(this.filtersReady===false)return '正在读取当前推送码的筛选设置';
+    const empty=filterActive(this.filters)?'暂无符合筛选条件的消息':waiting;
+    if(!this.token)return empty;
     if(!this.data||now-this.receivedAt>=DECISION_TTL)return '等待本方案消息规则校验后显示';
     if(!this.data.desktopEnabled)return '本方案电脑推送已关闭，可在消息设置恢复';
-    const messages=[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>zoneMessage(message));
+    const messages=[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.projectMessage(message));
     if(messages.some(message=>this.outcome(message,now)==='pending'))return '等待本方案消息规则校验后显示';
-    return messages.length?'当前消息均已被本方案规则屏蔽':waiting;
+    return messages.length?'当前消息均已被本方案规则屏蔽':empty;
   }
 }
 
 export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const state=new FeedPolicyState();let identity='',epoch=0,request=null,expiration=null,lastFetch=0,lastProjection='';
+  state.setFilters(getBotFilters(),botFiltersReady());
   const token=()=>{if(publicOnly)return '';try{return localStorage.getItem('radar-settings-token')||localStorage.getItem('radar-test-token')||'';}catch{return '';}};
   function publish(zoneChanged=false){
     const now=Date.now(),projection=state.project(now),text=JSON.stringify(projection),audible=state.takeAudible(now);
@@ -92,7 +108,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
     document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(now)}));
   }
   function syncIdentity(){
-    const next=token();if(next!==identity){identity=next;epoch++;request?.controller.abort();request=null;clearTimeout(expiration);state.reset(next);publish();}
+    const next=token();if(next!==identity){identity=next;epoch++;request?.controller.abort();request=null;clearTimeout(expiration);state.reset(next);state.setFilters(getBotFilters(),botFiltersReady());publish();}
     return next;
   }
   function invalidate(){epoch++;request?.controller.abort();request=null;clearTimeout(expiration);state.invalidate();publish();}
@@ -117,6 +133,11 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
     syncIdentity();publish();if(Date.now()-lastFetch>=1000)void refresh();
   }
   const wake=()=>{syncIdentity();publish();void refresh();};
+  window.addEventListener('radar-bot-filters-changed',()=>{
+    state.setFilters(getBotFilters(),botFiltersReady());
+    state.changeZone(Date.now());
+    syncIdentity();publish(true);
+  });
   window.addEventListener('radar-bot-zone-change',()=>{
     // A pending decision belongs to an earlier view, even when it arrives
     // after the user switches back. Existing messages are always quiet.

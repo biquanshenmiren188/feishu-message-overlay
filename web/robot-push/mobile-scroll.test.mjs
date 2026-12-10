@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {filterActive,matchesBotCard} from './feed-filters.js';
 import {createScrollGate,stablePaneBottom,preserveCardViewport,retireCardNode,clearCardPlaceholders,CARD_LAYOUT_GRACE_MS} from './mobile-scroll.js';
 function fixture(){
  let time=0,id=0;const jobs=new Map(),target=new EventTarget(),phone=new EventTarget();
@@ -157,7 +158,7 @@ test('blocked and expired deletion preserves geometry during the real gesture an
   const body=source.slice(source.indexOf('function renderCards('),source.indexOf('\nconst cardPolicy='));
   const nodes=new Map(f.rows().map(row=>[row.id,{card:f.node(row.id)}])),model={tick:()=>policyBlocked?f.rows().map(row=>({data:{id:row.id}})):[]};
   let summaries=0;
-  const deps={model,DISPLAY_REFRESH_MS:10000,failed:true,envelope:null,time:()=>'',count:{setAttribute(){},dataset:{}},cardPolicy:{visible:()=>false,summary(){summaries++;}},nodes,board:f.board,empty:{},retireCardNode:(node,deferred)=>retireCardNode(node,deferred,{target:f.target}),clearCardPlaceholders};
+  const deps={model,getBotFilters:()=>({symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}),botFiltersReady:()=>true,filterActive,matchesBotCard,DISPLAY_REFRESH_MS:10000,failed:true,envelope:null,time:()=>'',count:{setAttribute(){},dataset:{}},cardPolicy:{visible:()=>false,summary(){summaries++;}},nodes,board:f.board,empty:{},retireCardNode:(node,deferred)=>retireCardNode(node,deferred,{target:f.target}),clearCardPlaceholders};
   const renderCards=Function(...Object.keys(deps),'let lastValuesAt=-Infinity;'+body+';return renderCards;')(...Object.values(deps));
   f.emit('touchstart',[{}]);const finish=()=>f.run(()=>renderCards(false));f.gate.defer(finish);renderCards(true);
   assert.equal(nodes.size,0);assert.equal(f.target.scrollY,y);assert.equal(summaries,0);

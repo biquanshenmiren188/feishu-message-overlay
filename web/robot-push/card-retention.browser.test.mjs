@@ -27,7 +27,9 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
  '/subscription.js':`export function subscribePush(name,handler){window.ingest=e=>handler.data(e);}`,
  '/scroll.js':`export {retireCardNode,clearCardPlaceholders} from './real-scroll.js';export const mobileScrollGate={defer:()=>window.defer};export const preserveCardViewport=(board,fn)=>fn();`,
  '/transfers.js':`export const radarMatrix=()=>[];`};
+ for(const file of ['feed-filters.js','bot-filters.js','card-scale.js'])files['/'+file]=await readFile(new URL(file,import.meta.url),'utf8');
  await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.origin!=='https://retention.test')return route.abort();
+  if(u.pathname.endsWith('/api/bot-filters'))return route.fulfill({json:{filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}}});
   if(files[u.pathname])return route.fulfill({contentType:'text/javascript',body:files[u.pathname]});
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:`<main id="basis-pane">${compiled?'<span class="bp-count"></span><section class="bp-board"></section><p class="bp-empty"></p>':''}</main><script>window.now=Date.parse('2026-10-25T00:00:00Z');Date.now=()=>window.now;window.defer=false;window.blocked=false;</script><script type="module" src="/harness.js"></script>`});
   return route.fulfill({status:404,body:''});});

@@ -21,7 +21,7 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
     await context.addInitScript(()=>{
       localStorage.setItem('radar-settings-token','first');localStorage.setItem('robot-push-ui',JSON.stringify({enabled:false,sound:true}));
       window.audioStarts=0;
-      window.AudioContext=class {state='running';destination={};async resume(){}async suspend(){this.state='suspended';}async decodeAudioData(){return {};}createBufferSource(){return {connect(){},disconnect(){},stop(){},start(){window.audioStarts++;}};}};
+      window.AudioContext=class {state='running';sampleRate=48000;destination={};async resume(){}async suspend(){this.state='suspended';}async decodeAudioData(){return {};}createBuffer(channels,length){return {getChannelData:()=>new Float32Array(length)};}createBufferSource(){return {connect(){},disconnect(){},stop(){},start(){window.audioStarts++;}};}};
     });
     await context.route('**/*',async route=>{
       const req=route.request(),url=new URL(req.url()),name=url.pathname.split('/').at(-1);requests.push({path:url.pathname,method:req.method()});
@@ -31,6 +31,7 @@ test('website feed uses saved per-code decisions for ordinary, pinned, history a
         try{return await route.fulfill({status:failure?403:200,json:failure?{error:'Synthetic denied'}:response});}catch{return;}
       }
       if(url.pathname.endsWith('/api/pinned-history'))return route.fulfill({json:{messages:[]}});
+      if(url.pathname.endsWith('/api/bot-filters'))return route.fulfill({json:{filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}}});
       if(name==='push-subscription.js')return route.fulfill({contentType:'text/javascript',body:`export function subscribePush(name,handlers){window.deliverFeed=handlers.data;queueMicrotask(()=>handlers.data(${JSON.stringify(source)}));return ()=>{};}`});
       if(name==='notice.wav')return route.fulfill({contentType:'audio/wav',body:'synthetic'});
       if(url.pathname==='/radar/robot-push/'){
