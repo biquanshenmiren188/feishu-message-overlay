@@ -33,7 +33,8 @@ function renderCards(deferStructure) {
   if(!deferStructure)clearCardPlaceholders(board);
   const now=Date.now(),ssZone=globalThis.RadarBotZone?.isSS()===true;
   const filters=getBotFilters(), ready=botFiltersReady();
-  const rows=model.tick(now).filter(c=>ready&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===ssZone&&matchesBotCard(c.data,filters));
+  const showCards=globalThis.RadarBotZone?.current?.()!=='us-stocks';
+  const rows=model.tick(now).filter(c=>showCards&&ready&&(String(c.data.strategy||'').trim().toUpperCase()==='SS')===ssZone&&matchesBotCard(c.data,filters));
   const commitValues=now-lastValuesAt>=DISPLAY_REFRESH_MS;
   if(commitValues&&!deferStructure)lastValuesAt=now;
   const healthy=!failed && envelope?.status==='connected' && now-Date.parse(envelope.receivedAt)<20_000 && now-Date.parse(envelope.snapshot?.sampledAt)<20_000 && Date.parse(envelope.receivedAt)<=now+30000 && Date.parse(envelope.snapshot?.sampledAt)<=now+30000;

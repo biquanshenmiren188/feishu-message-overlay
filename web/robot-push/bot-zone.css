@@ -62,6 +62,8 @@ html body #basis-pane .bp-scale-control button:disabled { opacity: .4; cursor: d
 /* Section navigation sits above both BOT panes, including on narrow screens. */
 .bot-zones {
   display: flex;
+  box-sizing: border-box;
+  flex-wrap: wrap;
   flex: 0 0 auto;
   align-items: center;
   gap: 2px;
@@ -98,8 +100,22 @@ html body #basis-pane .bp-scale-control button:disabled { opacity: .4; cursor: d
   .bot-zones a { min-height: 44px; }
 }
 @media (max-width: 719px) {
-  .bot-zones { margin-inline: 10px; }
+  .bot-zones { margin-inline: 10px; max-width: calc(100% - 20px); }
+  .bot-zones a { padding-inline: 10px; }
 }
+
+html[data-bot-zone="us-stocks"] .bot-filter-quick,
+html[data-bot-zone="us-stocks"] #bot-filter-summary,
+html[data-bot-zone="us-stocks"] #bot-more-filters { display: none !important; }
+
+html[data-bot-zone="us-stocks"] body.split-mode main {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+html[data-bot-zone="us-stocks"] body.split-mode .feed-pane {
+  grid-column: 1 / -1;
+  align-self: stretch;
+}
+html[data-bot-zone="us-stocks"] body.split-mode #basis-pane { display: none !important; }
 
 .rank-tones-open {
   display: inline-flex;

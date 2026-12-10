@@ -48,6 +48,44 @@ def run():
             try:r.history();raise AssertionError('other group history exposed')
             except server.Rejected:pass
             checks.append('history_persists_restart_and_membership_guard')
+            stock={'id':'oc_stock','groupId':digest('oc_stock'),'name':'美股机会推送'}
+            similar={'id':'oc_clone','groupId':digest('oc_clone'),'name':stock['name']}
+            regular={'id':'oc_fixture','groupId':group,'name':'Regular'}
+            def membership(groups, verified=True):
+                r.apply({'kind':'membership','verified':verified,'groups':groups},now)
+            def snapshot():
+                return json.loads((root/'state'/'feed.json').read_text(encoding='utf-8'))
+            membership([stock,similar,regular])
+            assert snapshot()['usStockGroupId']=='' and snapshot()['usStockMessages']==[]
+            r.apply({'kind':'status','connected':True},now)
+            r.apply({'kind':'message','message':msg('existing',stock['groupId'])},now)
+            membership([stock,regular])
+            assert snapshot()['usStockGroupId']==stock['groupId']
+            assert snapshot()['usStockMessages'][0]['id']==digest('existing')
+            r.select_pin(stock['groupId'])
+            for n in range(32):
+                r.apply({'kind':'message','message':msg('stock'+str(n),stock['groupId'])},now)
+            assert r.history()['usStockGroupId']==stock['groupId']
+            r.select_pin('')
+            for n in range(35):
+                r.apply({'kind':'message','message':msg('regular'+str(n),group)},now)
+            retained=snapshot()['usStockMessages']
+            assert len(retained)==30 and all(m['groupId']==stock['groupId'] for m in retained)
+            assert [m['id'] for m in retained]==[digest('stock'+str(n)) for n in range(31,1,-1)]
+            assert all(m['groupId']==group for m in snapshot()['messages'])
+            membership([],False)
+            assert snapshot()['usStockMessages']==[] and snapshot()['usStockGroupId']==''
+            membership([dict(stock,name='Renamed'),similar,regular])
+            assert snapshot()['usStockMessages']==retained
+            p.db.close();p=server.Publisher(root/'state',public);r=CloudReceiver(p,private,'not-started','not-started')
+            assert snapshot()['usStockMessages']==[] and snapshot()['usStockGroupId']==''
+            membership([dict(stock,name='Renamed'),similar,regular])
+            assert snapshot()['usStockMessages']==retained and snapshot()['usStockGroupId']==stock['groupId']
+            membership([similar,regular])
+            assert snapshot()['usStockGroupId']=='' and snapshot()['usStockMessages']==[]
+            membership([stock,regular])
+            assert snapshot()['usStockGroupId']==stock['groupId'] and snapshot()['usStockMessages']==[]
+            checks.append('stock_group_binding_backfill_independent_retention_pin_restart_and_revocation')
             p.db.close()
     return {'passed':True,'checks':checks,'syntheticOnly':True}
 

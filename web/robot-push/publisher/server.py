@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from desktop_cards import read_cards
 from state_delta import state_request, conditional_state
 from pin_history import PinHistory
+from stock_history import StockHistory
 
 ROUTE='/radar/api/robot-push/publish'
 CONFIG_ROUTE='/radar/api/robot-push/configure'
@@ -66,6 +67,7 @@ class Publisher:
             self.normal={m['id']:m for m in old.get('messages',[])[:30]}
             self.pin=old.get('pinned');self.pin_group=old.get('pinnedGroupId','')
         self.pin_history=PinHistory(self.db)
+        self.stock_history=StockHistory(self.db)
         self.write(False,time.time())
 
     def write(self,connected,now):
@@ -73,10 +75,20 @@ class Publisher:
         # Retain the last 30 accepted rows across idle periods and page reloads.
         # Incoming-message freshness checks remain in the receiver/accept path.
         ordered=sorted(self.normal.values(),key=lambda m:utc(m['sentAt']),reverse=True)[:30]
-        data={'sourceConnected':connected,'updatedAt':iso(now),'messages':ordered,'pinned':self.pin,'pinnedGroupId':self.pin_group}
+        stock=self.stock_history
+        stocks=stock.rows()
+        # Historical clients still consume the original combined 30. Suppress
+        # stored stock content until the new process has verified membership.
+        public_rows=[m for m in ordered if stock.available or m['groupId']!=stock.group]
+        pin=self.pin if not self.pin or stock.available or self.pin['groupId']!=stock.group else None
+        data={'sourceConnected':connected,'updatedAt':iso(now),'messages':public_rows,'pinned':pin,'pinnedGroupId':self.pin_group,
+              'usStockGroupId':stock.group if stock.available else '', 'usStockMessages':stocks}
         encoded=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
-        while len(encoded)>2*1024*1024 and ordered:
-            ordered.pop();encoded=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
+        while len(encoded)>2*1024*1024 and (stocks or public_rows):
+            # The longer list yields its oldest row first. Keep both sections
+            # within the existing two MiB snapshot limit even for long cards.
+            (stocks if len(stocks)>len(public_rows) else public_rows).pop()
+            encoded=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
         self.normal={m['id']:m for m in ordered}
         temporary=self.directory/'feed.tmp';temporary.write_bytes(encoded);temporary.chmod(0o640);os.replace(temporary,self.directory/'feed.json')
 

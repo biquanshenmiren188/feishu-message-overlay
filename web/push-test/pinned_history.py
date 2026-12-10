@@ -24,4 +24,5 @@ def visible_history(policy=None,*,source=None):
     if policy:
         with policy.lock:select()
     else:select()
-    return dict(messages=visible,currentId=visible[0]['id'] if visible else None,sourceCurrentId=source.get('currentId'),limit=5,hiddenCount=hidden,actions=actions)
+    return dict(messages=visible,currentId=visible[0]['id'] if visible else None,sourceCurrentId=source.get('currentId'),limit=5,hiddenCount=hidden,actions=actions,
+                usStockGroupId=source.get('usStockGroupId',''))

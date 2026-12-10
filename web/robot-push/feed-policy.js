@@ -1,5 +1,5 @@
 import {FeedStore} from './feed-color.js?v=20261028-feed1';
-import {isSSZone,ordinarySoundRanks,PinSoundTracker,zoneMessage,zoneMessages} from './feed-zone.js';
+import {isSSZone,isStockZone,ordinarySoundRanks,PinSoundTracker,stockGroupMatches,validGroupId,zoneMessage} from './feed-zone.js';
 import {filterBotMessage,filterActive,matchesSignal} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken} from './bot-filters.js';
 
@@ -17,25 +17,64 @@ export async function fingerprintMessage(message){
 // Keep the public source separately from its visible projection. Removing a row
 // from the projection must not mark it permanently consumed by FeedStore.seen.
 export class FeedPolicyState {
-  constructor(){this.raw=new Map();this.source=new FeedStore();this.hashes=new Map();this.observed=new Set();this.pendingSound=new Map();this.pinSounds=new PinSoundTracker();this.zoneSince=-Infinity;this.started=false;this.reset('');}
+  constructor(){
+    this.raw=new Map();this.source=new FeedStore();this.stocks=new FeedStore();
+    this.stockGroupId='';this.formerStockGroups=new Set();
+    this.hashes=new Map();this.observed=new Set();this.pendingSound=new Map();
+    this.pinSounds=new PinSoundTracker();this.zoneSince=-Infinity;this.started=false;this.reset('');
+  }
   changeZone(now){this.zoneSince=now;this.pendingSound.clear();}
-  setFilters(filters,ready=true){this.filters=filters;this.filtersReady=ready;this.pendingSound.clear();}
-  projectMessage(message){return this.filtersReady===false?null:filterBotMessage(zoneMessage(message),this.filters);}
+  setFilters(filters,ready=true){this.filters=filters;this.filtersReady=ready;if(!isStockZone())this.pendingSound.clear();}
+  sectionMessage(message){
+    if(stockGroupMatches(message,this.stockGroupId))return isStockZone()?{...message,sourceZone:'us-stocks'}:null;
+    return zoneMessage(message);
+  }
+  sectionMessages(){return isStockZone()?this.stocks.messages:this.source.messages;}
+  projectMessage(message){
+    const projected=this.sectionMessage(message);
+    if(isStockZone())return projected;
+    return this.filtersReady===false?null:filterBotMessage(projected,this.filters);
+  }
   reset(token){this.token=token;this.invalidate();}
   invalidate(){this.data=null;this.receivedAt=0;this.pendingSound.clear();}
   ingest(batch,now=Date.now()){
+    if(Object.hasOwn(batch,'usStockGroupId')){
+      const nextGroup=validGroupId(batch.usStockGroupId)?batch.usStockGroupId:'';
+      if(nextGroup!==this.stockGroupId){
+        if(this.stockGroupId)this.formerStockGroups.add(this.stockGroupId);
+        this.formerStockGroups.delete(nextGroup);
+        this.stockGroupId=nextGroup;
+      }
+    }
     const candidates=new Map(this.source.messages.map(message=>[message.id,this.raw.get(message.id)]));
     for(const message of batch.messages||[])if(message&&typeof message.id==='string')candidates.set(message.id,message);
-    const pinned=batch.pinned===undefined?(this.source.pinned&&this.raw.get(this.source.pinned.id)):batch.pinned;
+    const stocks=new Map();
+    // A migrated row must leave the legacy buffer, including after a rebind or
+    // a verification failure. Its old group cannot become a regular source.
+    for(const [id,message] of candidates){
+      if(stockGroupMatches(message,this.stockGroupId)){stocks.set(id,message);candidates.delete(id);}
+      else if(!message||this.formerStockGroups.has(message.groupId))candidates.delete(id);
+    }
+    for(const message of Array.isArray(batch.usStockMessages)?batch.usStockMessages:[])
+      if(stockGroupMatches(message,this.stockGroupId))stocks.set(message.id,message);
+    let pinned=batch.pinned===undefined?(this.source.pinned&&this.raw.get(this.source.pinned.id)):batch.pinned;
+    if(this.formerStockGroups.has(pinned?.groupId))pinned=null;
     const next=new FeedStore();
-    next.ingest({messages:[...candidates.values()].filter(Boolean),pinned:pinned||null},now);
+    next.ingest({messages:[...candidates.values()],pinned:pinned||null},now);
+    this.stocks=new FeedStore();
+    // The stock channel is an independent snapshot. A global pin can coexist
+    // with older stock rows; suppress only the duplicate of that one message.
+    stocks.delete(next.pinned?.id);
+    this.stocks.ingest({messages:[...stocks.values()]},now);
     const raw=new Map();
     for(const message of next.messages)raw.set(message.id,candidates.get(message.id));
+    for(const message of this.stocks.messages)raw.set(message.id,stocks.get(message.id));
     if(next.pinned)raw.set(next.pinned.id,pinned);
     for(const [id,message] of raw){
       if(!this.observed.has(id)){
-        const changesByZone=this.pinSounds.observe(message,this.filters);
-        if(this.started&&this.filtersReady!==false&&Date.parse(message.sentAt)>=this.zoneSince){
+        const stock=stockGroupMatches(message,this.stockGroupId);
+        const changesByZone=stock?null:this.pinSounds.observe(message,this.filters);
+        if(this.started&&stock===isStockZone()&&(stock||this.filtersReady!==false)&&Date.parse(message.sentAt)>=this.zoneSince){
           const changed=changesByZone?.get(isSSZone());
           if(!changesByZone||changed)this.pendingSound.set(id,changed);
         }
@@ -62,16 +101,16 @@ export class FeedPolicyState {
   }
   project(now){
     const visible=message=>['public','allow','mute'].includes(this.outcome(message,now));
-    return {messages:this.source.messages.filter(visible).map(message=>this.projectMessage(message)).filter(Boolean),pinned:this.source.pinned&&visible(this.source.pinned)?this.projectMessage(this.source.pinned):null};
+    return {messages:this.sectionMessages().filter(visible).map(message=>this.projectMessage(message)).filter(Boolean),pinned:this.source.pinned&&visible(this.source.pinned)?this.projectMessage(this.source.pinned):null};
   }
   blockedSnapshot(now){
     const ready=!!this.token&&!!this.data&&now-this.receivedAt<DECISION_TTL;
-    const blocked=ready?zoneMessages([...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.outcome(message,now)==='hide')).map(({id,title,body,sentAt})=>({id,title,body,sentAt})):[];
-    return {bound:!!this.token,ready,blocked};
+    const blocked=ready?[...this.sectionMessages(),...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.outcome(message,now)==='hide').map(message=>this.sectionMessage(message)).filter(Boolean).map(({id,title,body,sentAt})=>({id,title,body,sentAt})):[];
+    return {bound:!!this.token,ready,blocked,...(this.stockGroupId?{usStockGroupId:this.stockGroupId}:{})};
   }
   takeAudible(now){
     const audible=[];
-    for(const message of [...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])]){
+    for(const message of [...this.sectionMessages(),...(this.source.pinned?[this.source.pinned]:[])]){
       if(!this.pendingSound.has(message.id))continue;
       const action=this.outcome(message,now);if(action==='pending')continue;
       const changed=this.pendingSound.get(message.id);
@@ -79,19 +118,20 @@ export class FeedPolicyState {
       if(!['public','allow'].includes(action))continue;
       const projected=this.projectMessage(message);
       if(!projected)continue;
-      const ranks=changed?[...new Set(changed.filter(row=>matchesSignal(row,this.filters)).map(row=>row.rank))]:ordinarySoundRanks(projected);
+      let ranks=[];
+      if(!isStockZone())ranks=changed?[...new Set(changed.filter(row=>matchesSignal(row,this.filters)).map(row=>row.rank))]:ordinarySoundRanks(projected);
       if(!changed||ranks.length)audible.push({...projected,soundRanks:ranks});
     }
     return audible;
   }
   emptyMessage(now){
-    const waiting=isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
-    if(this.filtersReady===false)return '正在读取当前推送码的筛选设置';
-    const empty=filterActive(this.filters)?'暂无符合筛选条件的消息':waiting;
+    const waiting=isStockZone()?'等待新的美股消息':isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
+    if(!isStockZone()&&this.filtersReady===false)return '正在读取当前推送码的筛选设置';
+    const empty=!isStockZone()&&filterActive(this.filters)?'暂无符合筛选条件的消息':waiting;
     if(!this.token)return empty;
     if(!this.data||now-this.receivedAt>=DECISION_TTL)return '等待本方案消息规则校验后显示';
     if(!this.data.desktopEnabled)return '本方案电脑推送已关闭，可在消息设置恢复';
-    const messages=[...this.source.messages,...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.projectMessage(message));
+    const messages=[...this.sectionMessages(),...(this.source.pinned?[this.source.pinned]:[])].filter(message=>this.projectMessage(message));
     if(messages.some(message=>this.outcome(message,now)==='pending'))return '等待本方案消息规则校验后显示';
     return messages.length?'当前消息均已被本方案规则屏蔽':empty;
   }
@@ -135,6 +175,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const wake=()=>{syncIdentity();publish();void refresh();};
   window.addEventListener('radar-bot-filters-changed',()=>{
     state.setFilters(getBotFilters(),botFiltersReady());
+    if(isStockZone())return;
     state.changeZone(Date.now());
     syncIdentity();publish(true);
   });

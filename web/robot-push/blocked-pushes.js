@@ -17,12 +17,14 @@ export function createBlockedPushes(toolbar){
  const style=el('link');style.rel='stylesheet';style.href='/radar/robot-push/blocked-pushes.css?v=20261028-1';document.head.append(style);
  const button=el('button','rp-blocked-entry','已屏蔽推送');button.type='button';button.setAttribute('aria-haspopup','dialog');toolbar.append(button);
  let identity='',epoch=0,controller=null,loading=false,cache=null,received=0,error='',dialog=null,active='web',request=0,webLive=null,webFrozen=null,webAt=0,waitingWeb=false;
+ let stockGroupId='';
+ const historyForZone=rows=>zoneHistoricalRecords(rows,undefined,stockGroupId);
  function closeDialog(){if(!dialog)return;const current=dialog;dialog=null;current.list.replaceChildren();current.root.close();current.root.remove();}
  function clear(){request++;loading=false;cache=null;received=0;error='';webLive=null;webFrozen=null;webAt=0;waitingWeb=false;controller?.abort();controller=null;closeDialog();}
  function identityCheck(){const next=token();if(next!==identity){identity=next;epoch++;clear();}return next;}
  function requestWeb(){waitingWeb=!!dialog;webFrozen=null;document.dispatchEvent(new Event('radar-feed-policy-request'));}
  document.addEventListener('radar-feed-policy-snapshot',event=>{
-  identityCheck();webLive=identity?webpageRecords(event.detail):null;
+  identityCheck();stockGroupId=event.detail?.usStockGroupId||'';webLive=identity?webpageRecords(event.detail):null;
   // Invalid/changed identity and expired authorization never retain private UI.
   if(webLive===null){webFrozen=null;waitingWeb=!!dialog;}
   else if(dialog&&waitingWeb){webFrozen=webLive.map(r=>({...r}));webAt=Date.now();waitingWeb=false;}
@@ -33,11 +35,11 @@ export function createBlockedPushes(toolbar){
  function paint(){
   button.disabled=!identity;button.textContent=webLive?`已屏蔽 ${webLive.length} 条`:'已屏蔽推送';button.title=!identity?'连接自己的推送码后查看':'查看当前网页已屏蔽消息，以及电脑和手机历史记录';
   if(!dialog)return;
-  for(const [channel,b]of Object.entries(dialog.tabs)){b.setAttribute('aria-pressed',String(channel===active));b.textContent=({web:'网页当前',desktop:'电脑历史',mobile:'手机历史'})[channel]+(channel==='web'?(webFrozen?` ${webFrozen.length}`:''):(fresh()?` ${zoneHistoricalRecords(cache[channel]).length}`:''));}
+  for(const [channel,b]of Object.entries(dialog.tabs)){b.setAttribute('aria-pressed',String(channel===active));b.textContent=({web:'网页当前',desktop:'电脑历史',mobile:'手机历史'})[channel]+(channel==='web'?(webFrozen?` ${webFrozen.length}`:''):(fresh()?` ${historyForZone(cache[channel]).length}`:''));}
   const ready=active==='web'?webFrozen!==null:fresh();
   dialog.refresh.disabled=loading;dialog.status.textContent=!identity?'请先连接自己的推送码':active==='web'?(ready?`当前网页筛选快照 · 已读取 ${clock(webAt/1000)} · UTC+8`:'等待当前网页规则校验…'):error||(!ready?'正在读取历史记录…':`历史拦截记录 · 已读取 ${clock(received/1000)} · UTC+8`);
   if(!ready){dialog.list.replaceChildren();dialog.signature='';return;}
-  const rows=active==='web'?webFrozen:zoneHistoricalRecords(cache[active]),signature=active+'|'+JSON.stringify(rows);if(signature===dialog.signature)return;dialog.signature=signature;
+  const rows=active==='web'?webFrozen:historyForZone(cache[active]),signature=active+'|'+JSON.stringify(rows);if(signature===dialog.signature)return;dialog.signature=signature;
   const content=rows.map(r=>{
    if(active==='web'){
     const article=el('article','rp-blocked-message'),head=el('header');article.dataset.messageId=r.id;

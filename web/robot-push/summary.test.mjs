@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mobileSummary} from './summary.mjs';
 
+test('stock summaries show the source text and leave the full message available',()=>{
+ const message={title:'盘前机会',body:'盘前机会\nNVDA\nAAPL\nTSLA\nAMD'};
+ assert.equal(mobileSummary(message,'us-stocks').signals,'NVDA\nAAPL\nTSLA…');
+ assert.equal(message.body.split('\n').at(-1),'AMD');
+ const single={title:'快讯',body:'📈'.repeat(300)};
+ assert.equal(mobileSummary(single,'us-stocks').signals,'📈'.repeat(279)+'…');
+ assert.equal(mobileSummary(single,'regular').signals,'');
+});
+
 test('borrow-sell spot leg retains explicit FS mode, opening quote and quality',()=>{
  const body='[Dex 套利监控命中][最高P3]\n阈值: 价差 > 0.2000%, 费率净收益 > 0.0200%/小时\n价格最大延迟: 45s\nsymbol黑名单: BLACKLIST\n1. [P3][期现] TOKEN | 多 Gate 合约 / 借卖 Bitget 现货\ntake: 0.2202% / 0.3671%, 30m 0.2202% (1)\n资金费/利息: Gate -0.0991% / 4h, Bitget借币 0.0045% / 24h\n净费率: 0.0246%/h\n质量: 样本少';
  const x=mobileSummary({body});
