@@ -14,10 +14,29 @@
   }
 }
 html body #basis-pane .bp-scaled-content[data-scaled] .bp-board[data-view=cards] {
-  grid-template-columns: repeat(auto-fill, min(100%, var(--bp-native-card-width, 100%))) !important;
+  grid-template-columns: repeat(var(--bp-columns, 1), minmax(0, 1fr)) !important;
+  column-gap: var(--bp-column-gap, 8px) !important;
+}
+html body #basis-pane .bp-scaled-content .bp-board[data-view=cards] {
+  align-items: stretch !important;
+}
+html body #basis-pane .bp-scaled-content .bp-board[data-view=cards] > .bp-card {
+  display: flex !important; flex-direction: column; min-width: 0;
+}
+html body #basis-pane .bp-scaled-content .bp-board[data-view=cards] > .bp-card > .bp-card-foot {
+  margin-block-start: auto !important; align-self: stretch !important;
+}
+html body #basis-pane .bp-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px !important;
+}
+html body #basis-pane .bp-tools > h1 {
+  width: auto; min-width: 0; margin: 0; flex-wrap: wrap;
+}
+html body #basis-pane .bp-tools > .bp-policy {
+  margin: 0 0 0 auto; gap: 6px;
 }
 .bp-tools .bp-scale-control {
-  order: 3; display: inline-flex; align-items: center; margin-inline-start: auto;
+  order: 3; display: inline-flex; align-items: center; flex: none;
   border: 1px solid #cddbea; border-radius: 6px; color: #42556a; background: #fff;
   font: 600 13px/1.3 system-ui, sans-serif; white-space: nowrap;
 }
@@ -32,6 +51,12 @@ html body #basis-pane .bp-scale-control button:disabled { opacity: .4; cursor: d
 .bp-scale-control button:focus-visible { outline: 2px solid #146ec3; outline-offset: -2px; }
 @media (pointer: coarse) {
   html body #basis-pane .bp-scale-control button { min-inline-size: 44px; min-height: 44px; }
+}
+@container opportunities (max-width: 650px) {
+  html body #basis-pane .bp-tools > h1 { flex: 1 1 145px; }
+  html body #basis-pane .bp-tools > .bp-policy {
+    order: 4; flex-basis: 100%; margin: 0;
+  }
 }
 
 /* Section navigation sits above both BOT panes, including on narrow screens. */
@@ -144,27 +169,51 @@ html body #basis-pane .bp-scale-control button:disabled { opacity: .4; cursor: d
   .rank-tones-row { grid-template-columns: minmax(3ch, .7fr) minmax(6em, 1.4fr) auto 44px; }
 }
 
-.bot-zones { max-inline-size: calc(100% - 20px); flex-wrap: wrap; }
-.bot-filter-open {
-  min-height: 32px; padding: 3px 10px; border: 1px solid #cdd9e4;
-  border-radius: 6px; color: #075eac; background: white; font: 600 14px/1.4 system-ui,sans-serif;
+.bot-filter-heading {
+  display:flex; align-items:center; flex-wrap:wrap; gap:2px 12px; margin-bottom:6px;
 }
-.bot-filter-dialog { width: min(430px, calc(100% - 20px)); }
-.bot-filter-controls, .bot-filter-options { min-width: 0; margin: 0; padding: 0; border: 0; }
-.bot-filter-controls { display: grid; gap: 5px; }
-.bot-filter-controls > label, .bot-filter-options legend { font-weight: 650; }
-.bot-filter-controls > input { width: 100%; }
-.bot-filter-controls > label:not(:first-child), .bot-filter-options { margin-top: 7px; }
-.bot-filter-options legend { margin-bottom: 3px; }
-.bot-filter-options label { display: inline-block; position: relative; margin: 1px 4px 2px 0; }
-.bot-filter-options input { position: absolute; opacity: 0; width: 100%; height: 100%; min-height: 0; inset: 0; margin: 0; cursor: pointer; }
+.bot-filter-heading .feed-pane-title { margin:0; }
+.bot-filter-quick { display:flex; align-items:center; flex-wrap:wrap; gap:3px; max-width:100%; }
+html body .bot-filter-quick button, html body #bot-more-filters button {
+  min-height:30px; padding:2px 8px; border:1px solid transparent; border-radius:5px;
+  font:600 13px/1.4 system-ui,sans-serif; color:#44566a; background:transparent; cursor:pointer;
+}
+html body .bot-filter-quick button[aria-pressed=true] {
+  background:#e8f2ff; border-color:#b9d5f4; color:#075eac;
+}
+html body .bot-filter-quick .bot-filter-more { color:#175d96; }
+.bot-filter-more::after { content:'▾'; margin-left:3px; }
+.bot-filter-more[aria-expanded=true]::after { content:'▴'; }
+.bot-filter-quick button:disabled { opacity:.55; }
+#bot-more-filters {
+  flex:none; box-sizing:border-box; max-height:min(45dvh,340px); overflow:auto;
+  padding:9px; margin-bottom:6px; border:1px solid #d7e2ee; border-radius:6px; background:#f7f9fc;
+  color:#31465a; font:13px/1.4 system-ui,sans-serif;
+}
+.bot-filter-quick [hidden], #bot-more-filters[hidden] { display:none!important; }
+.bot-filter-controls, .bot-filter-options { min-width:0; margin:0; padding:0; border:0; }
+.bot-filter-controls { display:grid; grid-template-columns:minmax(0,2fr) minmax(76px,1fr); gap:6px 10px; }
+.bot-filter-field { min-width:0; }
+.bot-filter-options { grid-column:1 / -1; }
+.bot-filter-field label, .bot-filter-options legend { display:block; margin-bottom:2px; font-weight:650; }
+.bot-filter-field input {
+  box-sizing:border-box; width:100%; padding:4px 6px; min-height:32px; border-radius:4px;
+  border:1px solid #cad7e4; color:inherit; background:white; font:inherit;
+}
+.bot-filter-options label { display:inline-block; position:relative; margin:1px 4px 1px 0; }
+.bot-filter-options input { position:absolute; opacity:0; width:100%; height:100%; min-height:0; inset:0; margin:0; cursor:pointer; }
 .bot-filter-options span {
-  display: inline-flex; align-items: center; padding: 3px 8px; min-height: 24px; box-sizing: border-box;
-  border: 1px solid #cfdae4; border-radius: 5px; font-size: 13px;
+  display:inline-flex; align-items:center; min-height:28px; padding:1px 7px; box-sizing:border-box;
+  border:1px solid #cfdae4; border-radius:4px; background:white;
 }
-.bot-filter-options input:checked + span { border-color: #2677b6; color: #105d96; background: #eaf4ff; }
-.bot-filter-options input:focus-visible + span, .bot-filter-open:focus-visible { outline: 2px solid #146ec3; outline-offset: 1px; }
-.bot-filter-footer { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #52677b; }
+.bot-filter-options input:checked + span { border-color:#2677b6; color:#105d96; background:#eaf4ff; }
+html body .bot-filter-quick button:focus-visible, #bot-more-filters :focus-visible, .bot-filter-options input:focus-visible + span {
+  outline:2px solid #146ec3; outline-offset:1px;
+}
+.bot-filter-footer { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:5px; color:#52677b; }
+html body .bot-filter-footer button { padding-inline:0; }
 @media (pointer: coarse) {
-  .bot-filter-open, .bot-filter-options span { min-height: 44px; }
+  html body .bot-filter-quick button, html body #bot-more-filters button, .bot-filter-options span { min-height:44px; }
+  html body .bot-filter-quick button { min-width:44px; padding-inline:6px; }
+  .bot-filter-field input { min-height:44px; font-size:16px; }
 }

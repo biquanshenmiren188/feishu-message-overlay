@@ -155,28 +155,43 @@ function el(tag, text) {
   return item;
 }
 
-export function mountBotFilters(host, {onChange} = {}) {
+export function mountBotFilters(heading, {onChange} = {}) {
   watch();
   if (onChange) {
     window.addEventListener(eventName, event => onChange(event.detail.filters, event.detail.ready));
     onChange(getBotFilters(), botFiltersReady());
   }
-  if (!host || document.getElementById('bot-filters-dialog')) return;
-  const open = el('button', '筛选设置'), dialog = el('dialog');
-  dialog.id = 'bot-filters-dialog';
-  dialog.className = 'rank-tones-dialog bot-filter-dialog';
-  dialog.setAttribute('aria-labelledby', 'bot-filters-title');
-  open.className = 'bot-filter-open';
-  open.setAttribute('aria-haspopup', 'dialog');
-  open.setAttribute('aria-controls', dialog.id);
-  host.append(open);
-  const header = el('div'), title = el('h2', '筛选设置'), close = el('button', '关闭');
-  title.id = 'bot-filters-title';
-  header.className = 'rank-tones-head';
-  header.append(title, close);
-  const info = el('p', '用于机器人推送、卡片、列表和新消息铃声。留空表示不限。');
+  if (!heading || document.getElementById('bot-more-filters')) return;
+  const bar = el('div'), quick = el('div'), panel = el('section');
+  bar.className = 'bot-filter-heading';
+  quick.className = 'bot-filter-quick';
+  quick.setAttribute('role', 'group');
+  quick.setAttribute('aria-label', '机器人推送筛选');
+  panel.id = 'bot-more-filters';
+  panel.setAttribute('aria-label', '更多筛选条件');
+  panel.hidden = true;
+  const presetRanks = [null, 1, 2, 3];
+  const rankButtons = presetRanks.map(rank => {
+    const name = rank === null ? '不限' : 'R' + rank + '+';
+    const button = el('button', name);
+    button.title = rank === null ? '不限 R 等级' : '显示 R' + rank + ' 及以上';
+    button.addEventListener('click', () => update({minRank: rank}));
+    return button;
+  });
+  const custom = el('button');
+  custom.setAttribute('aria-pressed', 'true');
+  custom.title = '调整当前最低等级';
+  const more = el('button', '更多筛选');
+  more.className = 'bot-filter-more';
+  more.setAttribute('aria-expanded', 'false');
+  more.setAttribute('aria-controls', panel.id);
+  quick.append(...rankButtons, custom, more);
+  heading.before(bar);
+  bar.append(heading, quick);
+  bar.after(panel);
   const controls = el('fieldset'), status = el('div'), reset = el('button', '重置筛选');
   controls.className = 'bot-filter-controls';
+  controls.setAttribute('aria-label','自定义筛选条件');
   status.setAttribute('role', 'status');
   const fields = [];
   for (const [key, labelText] of [['symbol', '币种'], ['minRank', '最低 R 等级']]) {
@@ -192,7 +207,10 @@ export function mountBotFilters(host, {onChange} = {}) {
       if (key === 'minRank' && value !== null && !Number.isSafeInteger(value)) return;
       update({[key]: value});
     });
-    controls.append(label, input);
+    const field = el('div');
+    field.className = 'bot-filter-field';
+    field.append(label, input);
+    controls.append(field);
     fields.push(f => { const text = String(f[key] ?? ''); if (input.value !== text) input.value = text; });
   }
   for (const [key, label, values] of [['strategies','策略',strategies], ['buyExchanges','买入交易所',exchanges], ['sellExchanges','卖出交易所',exchanges]]) {
@@ -217,20 +235,35 @@ export function mountBotFilters(host, {onChange} = {}) {
   const footer = el('div');
   footer.className = 'bot-filter-footer';
   footer.append(reset, status);
-  dialog.append(header, info, controls, footer);
-  document.body.append(dialog);
+  panel.append(controls, footer);
   view = {paint() {
     const own = current(), filters = own.filters;
-    const count = Object.keys(filters).filter(key => Array.isArray(filters[key]) ? filters[key].length : filters[key] !== null && filters[key] !== '').length;
-    open.textContent = count ? '筛选设置 · ' + count : '筛选设置';
+    const extras = [filters.symbol.trim(), filters.strategies.length, filters.buyExchanges.length, filters.sellExchanges.length].filter(Boolean).length;
+    more.textContent = extras ? '更多筛选 · ' + extras : '更多筛选';
+    rankButtons.forEach((button, i) => {
+      button.setAttribute('aria-pressed', String(own.ready && filters.minRank === presetRanks[i]));
+      button.disabled = !own.ready;
+    });
+    custom.hidden = !own.ready || presetRanks.includes(filters.minRank);
+    if (!custom.hidden) custom.textContent = 'R' + filters.minRank + '+';
     controls.disabled = !own.ready;
-    reset.disabled = !count || !own.ready;
+    reset.disabled = !own.ready || (!extras && filters.minRank === null);
     fields.forEach(paint => paint(filters));
     status.textContent = own.auth ? (own.status || '正在读取当前推送码的筛选…') : '当前页生效。连接推送码后可跨设备保存。';
   }};
   view.paint();
-  open.addEventListener('click', () => { if (!dialog.open) { view.paint(); dialog.showModal(); void sync(current()); } });
-  close.addEventListener('click', () => { if (Object.keys(current().pending).length) void sync(scope); dialog.close(); });
-  dialog.addEventListener('close', () => open.focus({preventScroll: true}));
+  function expand(open) {
+    panel.hidden = !open;
+    more.setAttribute('aria-expanded', String(open));
+    if (open || Object.keys(current().pending).length) void sync(current());
+  }
+  more.addEventListener('click', () => expand(panel.hidden));
+  custom.addEventListener('click', () => {
+    expand(true);
+    panel.querySelector('#bot-filter-minRank').focus();
+  });
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { expand(false); more.focus({preventScroll:true}); }
+  });
   reset.addEventListener('click', () => update(empty()));
 }

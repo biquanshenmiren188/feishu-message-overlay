@@ -87,7 +87,7 @@ def patch_runtime(kind, js, assets):
           "import {filterActive,matchesBotCard} from " + json.dumps(assets["feed-filters.js"]) + ";\n" + js)
     js += (f'\nmountBotSoundSettings({get_element}("sound"),()=>{context},()=>{buffer},'
            '"./notice.wav?v=20261003m");\n'
-           'mountBotFilters(document.querySelector(".bot-zones"));\n')
+           'mountBotFilters(document.querySelector(".feed-pane-title"));\n')
     js = once(js, start, target)
     old, rest = tick.split(",", 1)
     js = once(js, tick, "SSFilters=getBotFilters(),SSFiltersReady=botFiltersReady()," + old + filter_rows + "," + rest)

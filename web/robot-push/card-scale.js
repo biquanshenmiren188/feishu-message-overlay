@@ -1,5 +1,5 @@
 const scaleKey = 'radar.bot.cardScale';
-const percentages = [70, 80, 90, 100, 110, 125, 150];
+const percentages = [50, 60, 70, 80, 90, 100, 110, 125, 150];
 
 export function mountCardScale(board, tools) {
   if (tools.querySelector('.bp-scale-control')) return;
@@ -37,14 +37,21 @@ export function mountCardScale(board, tools) {
 
   let percent = 100;
   function layout() {
-    // Read the active entry's native grid at 100%. A fixed minimum track size
-    // can otherwise add columns at 110% and make wide-screen cards smaller.
+    // Scale from the entry's native column count. Equal-width tracks fill
+    // the pane and keep cards in the last row aligned with the rows above.
     content.removeAttribute('data-scaled');
     content.style.zoom = '';
     if (percent === 100) return;
     if (board.dataset.view === 'cards') {
-      const nativeWidth = parseFloat(getComputedStyle(board).gridTemplateColumns);
-      if (nativeWidth > 0) content.style.setProperty('--bp-native-card-width', nativeWidth + 'px');
+      const grid = getComputedStyle(board);
+      const nativeWidth = parseFloat(grid.gridTemplateColumns);
+      if (nativeWidth > 0) {
+        const gap = parseFloat(grid.columnGap) || 0;
+        const nativeColumns = Math.round((board.clientWidth + gap) / (nativeWidth + gap));
+        const columns = Math.max(1, Math.floor(nativeColumns * 100 / percent));
+        content.style.setProperty('--bp-columns', String(columns));
+        content.style.setProperty('--bp-column-gap', (gap * 100 / percent) + 'px');
+      }
     }
     content.setAttribute('data-scaled', '');
     content.style.zoom = String(percent / 100);

@@ -33,11 +33,11 @@ test('saves pending edits against the original identity through switches, slow r
       }
       return route.fulfill({json: {filters: stored[auth]}});
     }
-    return route.fulfill({contentType: 'text/html', body: `<main></main><script type="module">
+    return route.fulfill({contentType: 'text/html', body: `<main><h1 class="feed-pane-title">机器人推送</h1></main><script type="module">
       import {mountBotFilters,getBotFilters,botFiltersReady} from '/bot-filters.js';
       if (!localStorage.getItem('radar-settings-token')) localStorage.setItem('radar-settings-token','one');
       window.getFilters=getBotFilters; window.filtersReady=botFiltersReady;
-      mountBotFilters(document.querySelector('main'));
+      mountBotFilters(document.querySelector('.feed-pane-title'));
     </script>`});
   });
   const swap = async auth => page.evaluate(value => {
@@ -51,11 +51,26 @@ test('saves pending edits against the original identity through switches, slow r
   };
   await page.goto('https://bot.example/');
   await page.waitForFunction(() => window.filtersReady?.());
-  await page.getByRole('button', {name: /^筛选设置/}).click();
+  const quick = page.getByRole('group', {name:'机器人推送筛选'}), more = quick.getByRole('button',{name:/^更多筛选/});
+  const selected = rank => quick.getByRole('button',{name:rank,exact:true,pressed:true});
+  await selected('不限').waitFor();
+  await quick.getByRole('button',{name:'R2+',exact:true}).click();
+  await selected('R2+').waitFor();
+  await waitStored('minRank',2);
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  const panel = page.getByRole('region',{name:'更多筛选条件'});
+  await panel.getByLabel('最低 R 等级').fill('12');
+  await selected('R12+').waitFor();
+  await panel.getByLabel('最低 R 等级').press('Escape');
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await selected('R12+').click();
+  assert.equal(await panel.getByLabel('最低 R 等级').evaluate(el => el === document.activeElement),true);
   // Switch inside the debounce window. The first code owns the pending write.
   await page.getByLabel('币种', {exact:true}).fill('BTC');
   await swap('two');
   await page.waitForFunction(() => window.filtersReady() && !window.getFilters().symbol);
+  await selected('不限').waitFor();
   await waitStored('symbol', 'BTC');
   assert.deepEqual(stored.two, base);
   await swap('one');

@@ -36,6 +36,10 @@ function syntheticPush() {
     const time = new Date(Date.now() + serial).toISOString();
     if (channel === 'feed') {
       const messages = [message('ordinary-ff','FF',time),message('ordinary-ss','SS',time)];
+      if (window.denseCardFixture) for (const [i,asset] of ['FET','EDEN','XEC','BLUR','LYN','MOVR'].entries()) {
+        messages.push({...message('dense-message-'+asset,'FF',time),
+          title:`${asset} | FF R${i%4} | 盘口差 +0.82% | GT→BG`});
+      }
       if (serial) messages.push(message('next-ss','SS',time));
       return {messages:messages.concat(extraMessages),pinned,sourceConnected:true,updatedAt:time};
     }
@@ -47,6 +51,22 @@ function syntheticPush() {
         netBps:20,marketBps:30,p75Bps:40
       }
     }));
+    if (window.denseCardFixture) {
+      const assets = ['BTW','FET','SKYAI','EDEN','APE','EVAA','XEC','BLUR','LYN','MOVR','ICNT'];
+      for (const [i,asset] of assets.entries()) {
+        const card = structuredClone(active[i%2]);
+        card.id = 'dense-' + asset;
+        card.pair = card.id;
+        card.asset = asset;
+        card.v2Residual.level = i%4;
+        card.details.legs.forEach((leg,j) => Object.assign(leg,{
+          symbol:asset+'USDT', hours:4, rate:.0001*(1+i+j), openInterest:2e6,
+          volume:1.7e6*(1+i+j),
+        }));
+        if (i%3===0) card.details.newsWarnings=[{exchange:'BITGET',summary:'钱包维护期间暂停提现'}];
+        active.push(card);
+      }
+    }
     return {status:'connected',receivedAt:time,snapshot:{sampledAt:time,complete:true,active}};
   }
   window.SharedWorker = class {
@@ -117,6 +137,16 @@ for (const [engine,width,height,entry] of [
   }
 
   await page.goto(base+'?source=check');
+  await verifyZone(false);
+  const quick=page.getByRole('group',{name:'机器人推送筛选'});
+  assert.equal(await page.locator('.feed-pane-title + .bot-filter-quick').count(),1);
+  assert.equal(await page.locator('.bot-zones .bot-filter-quick').count(),0);
+  await quick.getByRole('button',{name:'R2+',exact:true}).click();
+  await page.getByText('暂无符合筛选条件的机会',{exact:true}).waitFor();
+  assert.equal(await page.locator('#feed [data-id="ordinary-ff"]').count(),0);
+  assert.equal(await page.locator('#pinned [data-id="history-mixed"]').count(),0);
+  assert.equal(await quick.getByRole('button',{name:'R2+',exact:true}).getAttribute('aria-pressed'),'true');
+  await quick.getByRole('button',{name:'不限',exact:true}).click();
   await verifyZone(false);
   const checkAudio = [1512, 320, 393, 382].includes(width);
   const canMeasureAudio = await page.evaluate(() => Boolean((window.AudioContext || window.webkitAudioContext) && window.AudioBufferSourceNode));
@@ -221,12 +251,12 @@ for (const [engine,width,height,entry] of [
     await ordinary('muted-r1','R1');
     assert.equal(await starts(),6,'manual mute also silences customized R1');
 
-    const filters=page.getByRole('button',{name:/^筛选设置/});
-    const filterDialog=page.getByRole('dialog',{name:'筛选设置'});
+    const more=page.getByRole('button',{name:/^更多筛选/});
+    const panel=page.getByRole('region',{name:'更多筛选条件'});
     async function filterSymbol(symbol) {
-      await filters.click();
-      await filterDialog.getByLabel('币种',{exact:true}).fill(symbol);
-      await filterDialog.getByRole('button',{name:'关闭',exact:true}).click();
+      await more.click();
+      await panel.getByLabel('币种',{exact:true}).fill(symbol);
+      await more.click();
     }
     await filterSymbol('BTC');
     await page.getByText('暂无符合筛选条件的机会',{exact:true}).waitFor();
@@ -260,7 +290,6 @@ for (const [engine,width,height,entry] of [
   }));
   assert.ok(layout.toolbar<=layout.main+1,JSON.stringify(layout));
   assert.ok(layout.fullWidth<=layout.screen+1,JSON.stringify(layout));
-  if(process.env.BOT_ZONE_SCREENSHOTS) await page.screenshot({path:path.join(process.env.BOT_ZONE_SCREENSHOTS,`${entry}-${width}.png`)});
   assert.equal(new URL(page.url()).searchParams.get('source'),'check');
   const list=page.getByRole('button',{name:'列表',exact:true});
   await list.click();
@@ -298,8 +327,15 @@ for (const [engine,width,height,entry] of [
       return range.getBoundingClientRect().width;
     };
     const pane = document.querySelector('#basis-pane'), board = pane.querySelector('.bp-board');
+    const cards = Array.from(board.children, el => el.getBoundingClientRect());
+    const firstRow = cards.filter(rect => Math.abs(rect.top-cards[0].top)<1);
+    const tails = Array.from(board.querySelectorAll('.bp-card-foot')).slice(0,firstRow.length)
+      .map(el => el.getBoundingClientRect().bottom);
     return {title:textWidth('.bp-board .bp-card h2'), feed:textWidth('#feed time'),
-      card:board.querySelector('.bp-card').getBoundingClientRect().width, board:board.getBoundingClientRect().width,
+      card:cards[0].width, board:board.getBoundingClientRect().width, fullRow:firstRow.length<cards.length,
+      rightGap:board.getBoundingClientRect().right-firstRow.at(-1).right,
+      rowHeightRange:Math.max(...firstRow.map(r=>r.height))-Math.min(...firstRow.map(r=>r.height)),
+      footerRange:Math.max(...tails)-Math.min(...tails),
       outside: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
       paneOverflow: Math.max(0, pane.scrollWidth - pane.clientWidth)};
   });
@@ -308,20 +344,51 @@ for (const [engine,width,height,entry] of [
   // Wide layouts used to switch from three to four columns at 110%, shrinking
   // the whole card even though the font got larger.
   if (width===1512) await page.setViewportSize({width:2800,height});
+  await page.evaluate(()=>{window.denseCardFixture=true;window.nextZoneSnapshot();});
+  await page.locator('.bp-board [data-id="dense-BTW"]').waitFor();
+  if (width===1512) {
+    const [heading,policy,zoom] = await page.locator('.bp-tools').evaluate(el =>
+      ['h1','.bp-policy','.bp-scale-control'].map(sel => {
+        const r = el.querySelector(sel).getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,left:r.left,right:r.right};
+      }));
+    assert.ok(Math.min(heading.bottom,policy.bottom,zoom.bottom)>Math.max(heading.top,policy.top,zoom.top),
+      JSON.stringify({heading,policy,zoom}));
+    assert.ok(policy.right<=zoom.left+1 && zoom.left-policy.right<28,'wide toolbar actions sit together');
+  }
   for (const view of ['卡片','列表']) {
     await page.getByRole('button',{name:view,exact:true}).click();
     const before = await measure();
-    for (const percent of [90,80,70]) {
+    for (const percent of [90,80,70,60,50]) {
       await smaller.click();
       assert.equal(await readout.textContent(),percent+'%');
     }
     assert.ok(await smaller.isDisabled());
-    for (const percent of [80,90,100,110,125,150]) {
+    const minimum = await measure();
+    assert.ok(Math.abs(minimum.title - before.title / 2)<1,JSON.stringify({width,minimum,before}));
+    const screenshots = process.env.BOT_ZONE_SCREENSHOTS;
+    if (view==='卡片' && screenshots && [1512,393].includes(width)) {
+      await quick.scrollIntoViewIfNeeded();
+      if (width===393) await page.screenshot({path:path.join(screenshots,'phone-filters.png')});
+      await page.locator('.bp-tools').evaluate(el=>el.scrollIntoView({block:'start'}));
+      await page.screenshot({path:path.join(screenshots,width===1512?'desktop-50.png':'phone-50.png')});
+    }
+    let previousCard = minimum.card;
+    for (const percent of [60,70,80,90,100,110,125,150]) {
       await bigger.click();
       assert.equal(await readout.textContent(),percent+'%');
       const after = await measure(), hint = JSON.stringify({width,view,percent,before,after});
       assert.ok(Math.abs(after.title - before.title * percent / 100) < 1,hint);
-      if (view==='卡片') assert.ok(Math.abs(after.card - Math.min(after.board,before.card * percent / 100)) < 2,hint);
+      if (view==='卡片') {
+        assert.ok(after.card >= previousCard-2,hint);
+        if (after.fullRow) assert.ok(Math.abs(after.rightGap)<2,hint);
+        assert.ok(after.rowHeightRange<2 && after.footerRange<2,hint);
+        previousCard=after.card;
+        if (screenshots && width===1512 && percent===70) {
+          await page.evaluate(()=>window.scrollTo(0,0));
+          await page.screenshot({path:path.join(screenshots,'desktop-70.png')});
+        }
+      }
       assert.ok(Math.abs(after.feed - before.feed) < .2,'机器人推送保持原比例');
       assert.ok(after.outside <= before.outside + 1 && after.paneOverflow <= before.paneOverflow + 1,hint);
     }
