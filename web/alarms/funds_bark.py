@@ -10,11 +10,11 @@ from urllib.request import urlopen
 import site_tasks
 
 URL = 'https://leida.shenmiren.work/radar/?panel=funds'
+RESERVE_RULE = 'funds-reserve-balance'
 LABELS = {'funds-refill': '火币 WBTC 新增补币', 'funds-withdraw': '火币 WBTC 恢复提现',
-          'funds-withdraw-closed': '火币 WBTC 关闭提现'}
+          'funds-withdraw-closed': '火币 WBTC 关闭提现', RESERVE_RULE: '火币调拨库余额提醒'}
 SWITCH_DEFAULTS = {'funds-refill': True, 'funds-withdraw': True, 'funds-withdraw-closed': False}
 PORTS = {'htx-wbtc': 19165}
-RESERVE_RULE = 'funds-reserve-balance'
 RESERVE_ADDRESS = '0x29065a4c1f2f20d1e263930088890d6f49fe715a'
 
 
@@ -51,6 +51,16 @@ def delivery_mode(store, profile, rule):
     return 'critical' if configured == 'critical' else 'active'
 
 
+def checked_mode(mode):
+    if mode not in ('active', 'critical'):
+        raise ValueError('请选择普通推送或持续强提醒')
+    return mode
+
+
+def save_mode(store, profile, rule, mode):
+    store.db.execute('INSERT OR REPLACE INTO funds_modes VALUES (?,?,?)', (profile, rule, checked_mode(mode)))
+
+
 def refill_limit(store, profile):
     row = store.db.execute('SELECT units FROM funds_refill_limits WHERE profile=?', (profile,)).fetchone()
     return row[0] if row else 0
@@ -68,11 +78,14 @@ def format_wbtc(units):
 
 
 def reserve_settings(store, profile, value):
-    if not isinstance(value, dict) or set(value) != {'enabled', 'thresholdWbtc'} or type(value['enabled']) is not bool:
+    required = {'enabled', 'thresholdWbtc'}
+    if not isinstance(value, dict) or set(value) not in (required, required | {'mode'}) or type(value['enabled']) is not bool:
         raise ValueError('余额提醒设置无效')
     threshold = None if value['thresholdWbtc'] == '' else parse_wbtc(value['thresholdWbtc'])
     if threshold == 0 or (threshold is None and value['enabled']):
         raise ValueError('请输入大于 0 的调拨库余额阈值')
+    if 'mode' in value:
+        save_mode(store, profile, RESERVE_RULE, value['mode'])
     row = store.db.execute('SELECT enabled,units FROM funds_reserve_alerts WHERE profile=?', (profile,)).fetchone()
     if (value['enabled'], threshold) == (tuple(row) if row else (False, None)):
         return
@@ -135,23 +148,30 @@ def refill_still_qualifies(store, profile, payload):
         return False
 
 
-def test_notice(store, profile, rule):
+def test_notice(store, profile, rule, mode=None):
     if not isinstance(rule,str) or rule not in LABELS:
         raise ValueError('未知的提醒类型')
     devices = store.db.execute('SELECT * FROM devices WHERE profile=?', (profile,)).fetchall()
     if not devices:
         raise ValueError('请先绑定 Bark 设备')
+    selected = delivery_mode(store, profile, rule) if mode is None else mode
     now = time.time()
     recent = store.db.execute("""SELECT 1 FROM events WHERE profile=? AND rule_id='test' AND at>?
-        AND json_extract(payload,'$.fundsTest')=? LIMIT 1""", (profile, now-60, rule)).fetchone()
+        AND json_extract(payload,'$.fundsTest')=? AND (? IS NULL OR json_extract(payload,'$.testMode')=?) LIMIT 1""",
+        (profile, now-60, rule, selected if rule == RESERVE_RULE else None, selected)).fetchone()
     if recent:
+        if rule == RESERVE_RULE:
+            raise ValueError('同一种调拨库提醒方式每分钟可测试一次')
         raise ValueError('同一项提醒每分钟可测试一次')
     message = '这是手动测试消息。'
     if rule == 'funds-refill':
         amount = format_wbtc(refill_limit(store,profile) or 10**8)
         message = f'模拟单笔补币 {amount} WBTC。'
+    elif rule == RESERVE_RULE:
+        message = '这是一条调拨库余额测试提醒。'
     payload = dict(title='测试 · ' + LABELS[rule], body=message, group='资金监控测试',
-                   level='active', url=URL, roundId=secrets.token_hex(16), fundsTest=rule, testMode=delivery_mode(store,profile,rule))
+                   level='active', url=URL, roundId=secrets.token_hex(16), fundsTest=rule,
+                   testMode=selected)
     for device in devices:
         store.event(profile, 'test', payload, device, now)
     return {'queued': len(devices)}
@@ -164,6 +184,8 @@ def settings(store, value=None):
     with store.lock, store.db:
         if isinstance(value, dict) and set(value) == {'test'}:
             return test_notice(store, profile, value['test'])
+        if isinstance(value, dict) and set(value) == {'test','mode'} and value['test'] == RESERVE_RULE:
+            return test_notice(store, profile, RESERVE_RULE, checked_mode(value['mode']))
         if isinstance(value, dict) and set(value) == {'minRefillWbtc'}:
             minimum = parse_wbtc(value['minRefillWbtc'])
             store.db.execute('INSERT OR REPLACE INTO funds_refill_limits VALUES (?,?)', (profile,minimum))
@@ -171,9 +193,9 @@ def settings(store, value=None):
             reserve_settings(store,profile,value['reserveBalance'])
         elif isinstance(value, dict) and set(value) == {'rule','mode'}:
             rule, mode = value['rule'], value['mode']
-            if not isinstance(rule,str) or rule not in LABELS or mode not in ('active','critical'):
-                raise ValueError('请选择普通推送或持续强提醒')
-            store.db.execute('INSERT OR REPLACE INTO funds_modes VALUES (?,?,?)', (profile,rule,mode))
+            if not isinstance(rule,str) or rule not in LABELS:
+                raise ValueError('未知的 WBTC 提醒类型')
+            save_mode(store, profile, rule, mode)
         elif isinstance(value, dict) and set(value) == {'rule','enabled'}:
             rule, enabled = value['rule'], value['enabled']
             if rule not in SWITCH_DEFAULTS or type(enabled) is not bool:
