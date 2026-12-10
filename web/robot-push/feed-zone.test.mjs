@@ -90,6 +90,14 @@ test('ordinary sound ranks come from explicit signal fields, not P tiers, coins,
   assert.deepEqual(ordinarySoundRanks(zoneMessage(dex,true)),[]);
   assert.deepEqual(ordinarySoundRanks(zoneMessage(dex,false)),['R3+']);
 });
+test('inline ACTIVE ages stay with their own route in a mixed first snapshot',()=>{
+  const observe=body=>new Map([...new PinSoundTracker().observe({...mixed,body})]
+    .map(([spot,rows])=>[spot,rows.map(route=>route.rank)]));
+  const fresh='R2｜FF｜买 BYBIT → 卖 ASTER 净均 +0.5% · ACTIVE 1s';
+  const old='R3｜SS｜买 GATE → 卖 OKX 净均 +0.7% · ACTIVE 15m';
+  assert.deepEqual(observe(fresh+'\n'+old),new Map([[false,['R2']]]));
+  assert.deepEqual(observe('R3｜SS｜买 GATE → 卖 OKX\n'+fresh),new Map([[false,['R2']]]));
+});
 test('only ranks of newly audible legs in this section accompany a mixed pin',()=>{
   const state=new FeedPolicyState();
   const oldFF='R8｜FF｜买 BYBIT → 卖 ASTER\n净均 +1% · ACTIVE 3m';

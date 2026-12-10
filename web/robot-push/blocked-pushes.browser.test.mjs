@@ -20,6 +20,7 @@ for(const name of ['chromium','webkit'])test(`${name}: current hidden messages r
   const req=route.request(),u=new URL(req.url());requests.push({method:req.method(),path:u.pathname});if(u.origin!=='https://hidden.test')return route.abort();
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width,initial-scale=1"><div class="feed-tools"></div><script type="module" src="/blocked-pushes.js"></script></html>'});
   if(u.pathname.endsWith('/blocked-pushes.js'))return route.fulfill({contentType:'text/javascript',body:source});
+  if(u.pathname.endsWith('/bot-filters.js'))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./bot-filters.js',import.meta.url),'utf8')});
   if(u.pathname.endsWith('/feed-zone.js'))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./feed-zone.js',import.meta.url),'utf8')});
   if(u.pathname.endsWith('/feed-filters.js'))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('./feed-filters.js',import.meta.url),'utf8')});
   if(u.pathname.endsWith('/blocked-pushes.css'))return route.fulfill({contentType:'text/css',body:css});
@@ -51,6 +52,6 @@ for(const name of ['chromium','webkit'])test(`${name}: current hidden messages r
  let release;historyGate={auth:'Bearer synthetic-two',promise:new Promise(resolve=>{release=resolve;})};await entry.click();
  await page.evaluate(()=>{localStorage.setItem('radar-settings-token','synthetic-three');window.webSnapshot={bound:true,ready:false,blocked:[]};window.dispatchEvent(new Event('storage'));});await page.locator('.rp-blocked-dialog').waitFor({state:'detached'});release();historyGate=null;
  await page.evaluate(()=>{window.webSnapshot={bound:true,ready:true,blocked:[]};window.emitWeb();});await entry.click();await page.getByText('当前网页没有已屏蔽消息。',{exact:true}).waitFor();assert.equal(await page.locator('[data-message-id]').count(),0);
- await page.getByRole('button',{name:'关闭已屏蔽推送',exact:true}).click();await page.evaluate(()=>{localStorage.removeItem('radar-settings-token');window.webSnapshot={bound:false,ready:false,blocked:[]};window.dispatchEvent(new Event('storage'));});assert.equal(await entry.isDisabled(),true);
+ await page.getByRole('button',{name:'关闭已屏蔽推送',exact:true}).click();await page.evaluate(()=>{localStorage.setItem('radar-test-token','paired-device');localStorage.setItem('radar-settings-signed-out','1');localStorage.removeItem('radar-settings-token');window.webSnapshot={bound:false,ready:false,blocked:[]};window.dispatchEvent(new Event('storage'));});assert.equal(await entry.isDisabled(),true);
  assert.deepEqual(errors,[]);assert.equal(requests.some(r=>r.method!=='GET'),false);assert.equal(requests.some(r=>r.path.includes('invalid.example')),false);
 });

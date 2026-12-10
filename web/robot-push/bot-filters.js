@@ -8,7 +8,7 @@ const eventName = 'radar-bot-filters-changed';
 let scope, view, watching = false, published = '';
 const finishing = new Map();
 
-function token() {
+export function botProfileToken() {
   try {
     return localStorage.getItem('radar-settings-signed-out') ? '' :
       localStorage.getItem('radar-settings-token') || localStorage.getItem('radar-test-token') || '';
@@ -16,7 +16,7 @@ function token() {
 }
 
 function current() {
-  const auth = token();
+  const auth = botProfileToken();
   if (scope?.auth !== auth) {
     const previous = scope;
     if (previous) clearTimeout(previous.timer);
@@ -110,7 +110,10 @@ async function sync(own) {
     own.sending = null;
     storeDraft(own);
     if (own === current()) publish();
-    if (ok && Object.keys(own.pending).length) void sync(own);
+    if (ok && (Object.keys(own.pending).length || (own === scope && own.refreshAfterSync))) {
+      own.refreshAfterSync = false;
+      void sync(own);
+    }
     else if (!ok && (scope === own || Object.keys(own.pending).length)) own.timer = setTimeout(() => void sync(own), 10000);
     else if (finishing.get(own.auth) === own) finishing.delete(own.auth);
   }
@@ -138,7 +141,12 @@ function watch() {
   document.addEventListener('radar-profile-changing', () => { check(); queueMicrotask(check); });
   document.addEventListener('radar-profile-ready', check);
   window.addEventListener('storage', event => {
-    if (event.key === revisionKey || event.key === null) refresh();
+    if (event.key === revisionKey || event.key === null) {
+      const own = current();
+      // A request already in flight can return a snapshot from before the other tab's edit.
+      if (own.busy) own.refreshAfterSync = true;
+      else void sync(own);
+    }
     else if (['radar-settings-signed-out', 'radar-test-token', 'radar-settings-token'].includes(event.key)) check();
   });
   window.addEventListener('online', refresh);
@@ -167,6 +175,10 @@ export function mountBotFilters(heading, {onChange} = {}) {
   quick.className = 'bot-filter-quick';
   quick.setAttribute('role', 'group');
   quick.setAttribute('aria-label', '机器人推送筛选');
+  const summary = el('p');
+  summary.id = 'bot-filter-summary';
+  summary.setAttribute('role', 'status');
+  quick.setAttribute('aria-describedby', summary.id);
   panel.id = 'bot-more-filters';
   panel.setAttribute('aria-label', '更多筛选条件');
   panel.hidden = true;
@@ -185,9 +197,11 @@ export function mountBotFilters(heading, {onChange} = {}) {
   more.className = 'bot-filter-more';
   more.setAttribute('aria-expanded', 'false');
   more.setAttribute('aria-controls', panel.id);
-  quick.append(...rankButtons, custom, more);
+  const rankLabel = el('span', '最低等级');
+  rankLabel.className = 'bot-filter-rank-label';
+  quick.append(rankLabel, ...rankButtons, custom, more);
   heading.before(bar);
-  bar.append(heading, quick);
+  bar.append(heading, quick, summary);
   bar.after(panel);
   const controls = el('fieldset'), status = el('div'), reset = el('button', '重置筛选');
   controls.className = 'bot-filter-controls';
@@ -235,10 +249,17 @@ export function mountBotFilters(heading, {onChange} = {}) {
   const footer = el('div');
   footer.className = 'bot-filter-footer';
   footer.append(reset, status);
-  panel.append(controls, footer);
+  const help = el('p', '同一项内可多选，各项条件须同时满足。「不限」只清除等级条件，「重置筛选」清除所有条件。手机系统推送和独立报警使用各自的设置。');
+  help.className = 'bot-filter-help';
+  panel.append(help, controls, footer);
   view = {paint() {
     const own = current(), filters = own.filters;
     const extras = [filters.symbol.trim(), filters.strategies.length, filters.buyExchanges.length, filters.sellExchanges.length].filter(Boolean).length;
+    const rankText = filters.minRank === null ? '等级不限' : '只看 R' + filters.minRank + ' 及以上';
+    const description = own.ready
+      ? rankText + '。本区消息、卡片和列表同步筛选。开启本页提示音后，只有符合条件的新消息才响。'
+      : own.status || '正在读取当前推送码的筛选…';
+    if (summary.textContent !== description) summary.textContent = description;
     more.textContent = extras ? '更多筛选 · ' + extras : '更多筛选';
     rankButtons.forEach((button, i) => {
       button.setAttribute('aria-pressed', String(own.ready && filters.minRank === presetRanks[i]));
