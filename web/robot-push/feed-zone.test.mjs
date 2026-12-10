@@ -43,6 +43,8 @@ test('the verified Feishu group owns its own feed, pin, history and alert even w
     assert.deepEqual(state.blockedSnapshot(stamp).blocked.map(m=>m.id),['hidden']);
     const rows=historyRows({usStockGroupId:groupId,messages:[stock('old-pin','历史原文'),mixed]});
     assert.deepEqual(visiblePins(null,rows,{minRank:7}).map(m=>m.id),['old-pin']);
+    assert.deepEqual(visiblePins(pin,rows,{minRank:7},other),[]);
+    assert.deepEqual(visiblePins(pin,rows,{minRank:7},''),[]);
     const hidden=[{mode:'SS',groupId},{mode:'FF',groupId:other},{mode:'SS'}];
     assert.deepEqual(zoneHistoricalRecords(hidden,section,groupId),[hidden[0]]);
     section='ss';state.changeZone(stamp);
@@ -67,10 +69,12 @@ test('stock and crypto independently retain 30 rows; revoked group and mismatche
     assert.deepEqual(state.project(stamp).messages.map(m=>m.id),stocks.slice(-30).map(m=>m.id));
     state.ingest({messages:stocks,usStockGroupId:'',usStockMessages:stocks},stamp);
     assert.deepEqual(state.project(stamp).messages,[]);
-    assert.equal(state.emptyMessage(stamp),'等待新的美股消息');
+    assert.equal(state.emptyMessage(stamp),'等待飞书确认美股机会推送群');
     section='regular';
     assert.deepEqual(state.project(stamp).messages.map(m=>m.id),ordinary.slice(-30).map(m=>m.id));
     section='us-stocks';
+    state.ingest({messages:[],usStockGroupId:nextGroup,usStockMessages:[]},stamp);
+    assert.equal(state.emptyMessage(stamp),'等待新的美股消息');
     state.ingest({messages:stocks,pinned:stocks[0],usStockGroupId:nextGroup,usStockMessages:[...stocks,{...stocks[0],id:'verified',groupId:nextGroup}]},stamp);
     assert.deepEqual(state.project(stamp).messages.map(m=>m.id),['verified']);
     assert.equal(state.project(stamp).pinned,null);

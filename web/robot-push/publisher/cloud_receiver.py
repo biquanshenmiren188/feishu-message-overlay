@@ -66,7 +66,7 @@ class CloudReceiver:
                 p.db.execute('INSERT INTO cloud_seen VALUES (?,?)',(m['id'],now))
                 p.stock_history.remember(m,utc(m['sentAt']))
             if m['groupId']==p.pin_group:
-                p.pin_history.remember(m,utc(m['sentAt']))
+                p.pin_history.remember(m,utc(m['sentAt']),stock_group=p.stock_history.group)
                 if p.pin is None or utc(m['sentAt'])>=utc(p.pin['sentAt']):p.pin=m
             else:p.normal[m['id']]=m
             p.accepted+=1

@@ -15,7 +15,8 @@ def visible_history(policy=None,*,source=None):
         nonlocal hidden
         now=time.time()
         for row in rows:
-            if '强信号聚集' not in row.get('title',''):continue
+            stock_group=source.get('usStockGroupId')
+            if '强信号聚集' not in row.get('title','') and not (stock_group and row.get('groupId')==stock_group):continue
             action=(policy.decision('desktop',row['id'],policy.rows(row,now),now,record=False) or 'allow') if policy else 'allow'
             if action=='hide':hidden+=1;continue
             visible.append(row)

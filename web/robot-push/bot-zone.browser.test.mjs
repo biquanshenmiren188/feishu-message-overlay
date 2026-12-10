@@ -13,7 +13,7 @@ catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 function syntheticPush() {
   const stockGroup='2'.repeat(64);
   const ports = [];
-  let serial = 0, pinned = null, stockAvailable = true;
+  let serial = 0, pinned = null, stockAvailable = true, stockRows = true;
   const extraMessages = [];
   window.zoneSoundStarts = 0;
   window.playedTones = [];
@@ -54,9 +54,9 @@ function syntheticPush() {
       // A recent stock message can occur in both windows. Older stock rows
       // are still available after leaving the shared feed's latest 30.
       const aggregate=messages.concat(usStockMessages[1],extraMessages);
-      return {messages:stockAvailable?aggregate:aggregate.filter(m=>m.groupId!==stockGroup),pinned,
+      return {messages:stockAvailable && stockRows?aggregate:aggregate.filter(m=>m.groupId!==stockGroup),pinned,
         usStockGroupId:stockAvailable?stockGroup:'',
-        usStockMessages:stockAvailable?usStockMessages.concat(extraMessages.filter(m=>m.groupId===stockGroup)):[],
+        usStockMessages:stockAvailable && stockRows?usStockMessages.concat(extraMessages.filter(m=>m.groupId===stockGroup)):[],
         sourceConnected:true,updatedAt:time};
     }
     const active = ['FF','SF','SS'].map(strategy => ({
@@ -96,7 +96,7 @@ function syntheticPush() {
     for (const name of port.channels) queueMicrotask(()=>port.onmessage?.({data:{type:'data',name,data:data(name)}}));
   }
   window.nextZoneSnapshot = () => {serial++;ports.forEach(send);};
-  window.setStockAvailable = value => {stockAvailable=value;ports.forEach(send);};
+  window.setStockAvailable = (value,hasRows=true) => {stockAvailable=value;stockRows=hasRows;ports.forEach(send);};
   window.nextZonePin = value => {pinned=value;ports.forEach(send);};
   window.nextOrdinaryTone = (id,rank,asset='ZETA',strategy='FF',stock=false) => {
     const item=message(id,strategy,new Date().toISOString());
@@ -247,6 +247,9 @@ for (const [engine,width,height,entry] of [
   await page.goForward();await verifyStocks();
   await page.reload();await verifyStocks();
   await page.evaluate(()=>window.setStockAvailable(false));
+  await page.getByText('等待飞书确认美股机会推送群',{exact:true}).waitFor();
+  assert.equal(await page.locator('#feed [data-id]').count(),0);
+  await page.evaluate(()=>window.setStockAvailable(true,false));
   await page.getByText('等待新的美股消息',{exact:true}).waitFor();
   assert.equal(await page.locator('#feed [data-id]').count(),0);
   await general.click();await verifyZone(false);

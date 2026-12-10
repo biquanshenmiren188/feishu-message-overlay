@@ -48,6 +48,7 @@ def run():
             try:r.history();raise AssertionError('other group history exposed')
             except server.Rejected:pass
             checks.append('history_persists_restart_and_membership_guard')
+            now+=300
             stock={'id':'oc_stock','groupId':digest('oc_stock'),'name':'美股机会推送'}
             similar={'id':'oc_clone','groupId':digest('oc_clone'),'name':stock['name']}
             regular={'id':'oc_fixture','groupId':group,'name':'Regular'}
@@ -64,8 +65,9 @@ def run():
             assert snapshot()['usStockMessages'][0]['id']==digest('existing')
             r.select_pin(stock['groupId'])
             for n in range(32):
-                r.apply({'kind':'message','message':msg('stock'+str(n),stock['groupId'])},now)
+                r.apply({'kind':'message','message':dict(msg('stock'+str(n),stock['groupId']),title='美股收盘简报')},now)
             assert r.history()['usStockGroupId']==stock['groupId']
+            assert len(r.history()['messages'])==33
             r.select_pin('')
             for n in range(35):
                 r.apply({'kind':'message','message':msg('regular'+str(n),group)},now)

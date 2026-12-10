@@ -125,7 +125,8 @@ export class FeedPolicyState {
     return audible;
   }
   emptyMessage(now){
-    const waiting=isStockZone()?'等待新的美股消息':isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
+    let waiting=isSSZone()?'等待新的 SS 现货消息':'等待新的机器人消息';
+    if(isStockZone())waiting=this.stockGroupId?'等待新的美股消息':'等待飞书确认美股机会推送群';
     if(!isStockZone()&&this.filtersReady===false)return '正在读取当前推送码的筛选设置';
     const empty=!isStockZone()&&filterActive(this.filters)?'暂无符合筛选条件的消息':waiting;
     if(!this.token)return empty;

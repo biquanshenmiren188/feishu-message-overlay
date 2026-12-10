@@ -71,7 +71,7 @@ class Publisher:
         self.write(False,time.time())
 
     def write(self,connected,now):
-        if self.pin:self.pin_history.remember(self.pin,utc(self.pin['sentAt']))
+        if self.pin:self.pin_history.remember(self.pin,utc(self.pin['sentAt']),stock_group=self.stock_history.group)
         # Retain the last 30 accepted rows across idle periods and page reloads.
         # Incoming-message freshness checks remain in the receiver/accept path.
         ordered=sorted(self.normal.values(),key=lambda m:utc(m['sentAt']),reverse=True)[:30]
