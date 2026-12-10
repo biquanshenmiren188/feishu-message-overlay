@@ -16,7 +16,7 @@ public sealed class OpportunityColumnsPanel : Panel
         DependencyObject? ancestor=VisualTreeHelper.GetParent(this);
         while(ancestor is not null && ancestor is not OpportunityBoard)ancestor=VisualTreeHelper.GetParent(ancestor);
         var board=ancestor as OpportunityBoard;
-        var height=Math.Max(120,board?.ActualHeight??600);
+        var height=Math.Max(1,board?.CardViewportHeight??600);
         var maxColumns=board?.MaximumColumns??1;
         positions.Clear();double y=0,maxHeight=0,totalHeight=0;var column=0;
         foreach(UIElement child in InternalChildren)

@@ -107,7 +107,7 @@ public partial class App : Application
             var fixture=new MainWindow{ShowActivated=false};MainWindow=fixture;
             fixture.Loaded+=(_,_)=>{fixture.Left=-12000;fixture.Top=-12000;};fixture.Show();
             try{await fixture.RunCloudWindowContractAsync(e.Args.Last());await fixture.ExitAsync();}
-            catch{await File.WriteAllTextAsync(e.Args.Last(),"{\"passed\":false,\"error\":\"cloud_wpf_contract\"}");await fixture.ExitAsync();Shutdown(1);}
+            catch(Exception error){await File.WriteAllTextAsync(e.Args.Last(),System.Text.Json.JsonSerializer.Serialize(new{passed=false,error="cloud_wpf_contract",detail=error.Message}));await fixture.ExitAsync();Shutdown(1);}
             return;
         }
         if(e.Args.Contains("--cloud-source-contract"))

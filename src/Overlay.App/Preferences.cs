@@ -9,6 +9,7 @@ public sealed record Preferences
     internal static string StoragePath=>PathName;
     public double Width { get; init; } = 360;
     public double? MessagePaneWidth { get; init; }
+    public bool OpportunityListView { get; init; }
     public double Height { get; init; } = 460;
     public double Opacity { get; init; } = .95;
     public string AudioPath { get; init; } = "";

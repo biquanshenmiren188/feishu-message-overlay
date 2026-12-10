@@ -29,8 +29,8 @@ public static class CompactMessage
         var signals=new List<string>();var dex=new List<Dex>();var dexSpread="";
         for(var i=0;i<lines.Length;i++)
         {
-            var m=Match(lines[i],@"^\d+[.、)]\s*\[(P\d+\+?)\]\s*\[(期期|现期|期现|FF|SF|FS)\]\s*([^\s|｜]+)\s*[|｜]\s*多\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*[/／]\s*(?:空|借卖)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*$");
-            if(m.Success)dex.Add(new(i,m.Groups[1].Value.ToUpperInvariant(),m.Groups[2].Value switch {"期期"=>"FF","现期"=>"SF","期现"=>"FS",var mode=>mode.ToUpperInvariant()},m.Groups[3].Value,Abbreviation(m.Groups[4].Value)+"→"+Abbreviation(m.Groups[5].Value)));
+            var m=Match(lines[i],@"^\d+[.、)]\s*\[(P\d+\+?)\]\s*\[(期期|现期|期现|现现|FF|SF|FS|SS)\]\s*([^\s|｜]+)\s*[|｜]\s*(?:多|买)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*[/／]\s*(?:空|借卖|卖)\s+(\S+)(?:\s+(?:现货|合约|永续))?\s*$");
+            if(m.Success)dex.Add(new(i,m.Groups[1].Value.ToUpperInvariant(),m.Groups[2].Value switch {"期期"=>"FF","现期"=>"SF","期现"=>"FS","现现"=>"SS",var mode=>mode.ToUpperInvariant()},m.Groups[3].Value,Abbreviation(m.Groups[4].Value)+"→"+Abbreviation(m.Groups[5].Value)));
         }
         if(dex.Count>0)
         {
@@ -52,10 +52,10 @@ public static class CompactMessage
         {
             for(var i=0;i<lines.Length;i++)
             {
-                var m=Match(lines[i],@"^(R\d+\+?)\s*[｜|]\s*(SF|FS|FF)\s*[｜|]\s*买\s+(\S+)\s*→\s*卖\s+(\S+)");if(!m.Success)continue;
+                var m=Match(lines[i],@"^(R\d+\+?)"+BotMessageZone.SpotSpread+@"\s*[｜|]\s*(SF|FS|FF|SS)\s*[｜|]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)");if(!m.Success)continue;
                 var next=i+1<lines.Length?lines[i+1]:"";var value=Match(lines[i],@"净均\s*([+−-]?\d+(?:\.\d+)?%)");
                 // Known detail line only: no headline maximum or another route.
-                if(!value.Success)value=Match(next,@"^(?:V2收敛[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?净均[ \t]*([+−-]?\d+(?:\.\d+)?%)");
+                if(!value.Success)value=Match(next,@"^(?:(?:V2收敛|现货盘口价差|短窗强价差)[ \t]*·[ \t]*[1-9]\d{0,5}秒[ \t]*·[ \t]*)?净均[ \t]*([+−-]?\d+(?:\.\d+)?%)");
                 signals.Add($"{m.Groups[1]}｜{m.Groups[2]}｜{Abbreviation(m.Groups[3].Value)}→{Abbreviation(m.Groups[4].Value)}"+(value.Success?"｜"+value.Groups[1].Value:""));
             }
             if(signals.Count>0){var count=Match(title,@"(\d+)\s*组");title=string.Join("｜",Regex.Split(Replace(title,@"^(?:🚨|\s)+","").Replace("强信号聚集","强信号"),@"[｜|]").Take(2).Select(s=>s.Trim()))+"｜"+(count.Success?count.Groups[1].Value:signals.Count.ToString(CultureInfo.InvariantCulture))+"组";}

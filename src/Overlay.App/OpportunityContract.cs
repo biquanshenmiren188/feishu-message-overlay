@@ -11,6 +11,7 @@ public partial class MainWindow
     {
         var now=DateTimeOffset.UtcNow;var checks=new List<string>();
         void Check(bool condition,string name){if(!condition)throw new InvalidOperationException(name);checks.Add(name);}
+        await VerifyCardSectionsAsync(Check);
         object Card(string id,string asset="GRIFFAIN")=>new{id,pair=id,asset,strategy="FF",trigger="v2_price_window",enteredAt=now.AddSeconds(-6),updatedAt=now,validUntil=now.AddSeconds(120),v2Residual=new{level=0,bps=47},radarUrl="https://leida.shenmiren.work/radar/?fixture=synthetic",details=new{netBps=19,marketBps=45,p75Bps=49,indexBps=-2,legs=new[]{new{exchange="bybit",spot=false,symbol=asset+"USDT",rate=.0001,hours=8,volume=2920000,oi=787650},new{exchange="hyperliquid",spot=false,symbol=asset,rate=.0003,hours=4,volume=1760000,oi=3950000}},transferWallets=new[]{new{key="bybit:"+asset,text="BYBIT【官方名单｜无现货｜现货目录】：该平台无现货，暂无充提数据",checkedAt=now,expiresAt=now.AddMinutes(30),refreshFailed=false}}}};
         JsonElement Envelope(object[] cards,DateTimeOffset sample,bool complete=true)=>JsonSerializer.SerializeToElement(new{status="connected",receivedAt=sample,snapshot=new{sampledAt=sample,complete,active=cards}});
         var envelope=Envelope(new[]{Card("one"),Card("two","ORCA")},now);
@@ -119,6 +120,12 @@ public partial class MainWindow
         var savedClipboard=await ReadClipboard(Clipboard.GetDataObject);
         try
         {
+            var ss=JsonSerializer.SerializeToElement(new{strategy="SS",details=new{legs=new[]{new{exchange="gate",symbol="FET_USDT",spot=true},new{exchange="binance",symbol="FETUSDT",spot=true}}}});
+            var listBoard=new OpportunityBoard();
+            listBoard.SetListView(true,now);
+            var ssRow=listBoard.Build(new OpportunityModel.Entry(ss),now);
+            Buttons(ssRow).Single(b=>Equals(b.Content,"复制")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Check(await ReadClipboard(()=>Clipboard.GetText())==OpportunityModel.CopyStrategy(ss),"SS list copy writes the Astro import as clipboard text");
             var beraView=opportunityBoard.Build(new OpportunityModel.Entry(bera),now);
             Buttons(beraView).Single(b=>Equals(b.Content,"复制 GC")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             Check(await ReadClipboard(()=>Clipboard.GetText())==beraExpected,"real BERA FS GC button writes the exact import payload");
