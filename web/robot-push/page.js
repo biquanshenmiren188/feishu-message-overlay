@@ -354,6 +354,5 @@ mobile.addEventListener('change',queueResize);
 let resizeFrame=null;function queueResize(){if(resizeFrame!==null)return;resizeFrame=requestAnimationFrame(()=>{resizeFrame=null;const capacity=mobile.matches?5:3;if(reader.capacity!==capacity){reader.setCapacity(capacity,firstVisible());lastWindowKey=null;lastPinKey=null;render();schedule();}fitKey='';fitCards(true);updateLatest();updateProgress();});}
 window.addEventListener('resize',queueResize);window.visualViewport?.addEventListener('resize',queueResize);
 const feedPolicy=createFeedPolicy(accept,{publicOnly:demo});
-const filterHost=document.querySelector('.bot-zones');
-if(filterHost)mountBotFilters(filterHost);
+mountBotFilters(document.querySelector('.feed-pane-title'));
 if(demo){$('demo-note').hidden=false;void feedPolicy.receive(demoData());setConnection('offline','演示数据 · 未接入飞书');}else{$('demo-note').hidden=true;setConnection('connecting','连接中');subscribePush('feed',{data:receiveFeed,unchanged:refreshFeedConnection,error:()=>setConnection('error','暂时无法更新，保留已接收消息')});}
