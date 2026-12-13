@@ -74,7 +74,7 @@ class Store:
             self.db.executemany("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id=?",
                                 ((rule,) for rule in site_tasks.FUNDS))
             self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale')")
-            self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id='tbtc-price' AND json_extract(payload,'$.target') IS NOT NULL")
+            self.db.execute("UPDATE events SET status='queued' WHERE status='claimed' AND rule_id IN ('tbtc-price','wbtc-tbtc-price') AND json_extract(payload,'$.target') IS NOT NULL")
             self.db.execute("UPDATE events SET status='cancelled',error='服务重启，取消尚未发送的消息' WHERE status='claimed'")
             for row in self.db.execute('SELECT id,state FROM rules').fetchall():
                 state = json.loads(row['state'])
@@ -390,7 +390,7 @@ class Store:
                 valid = self.db.execute("""SELECT 1 FROM tbtc_price_alerts
                     WHERE profile=? AND master_enabled=1 AND master_since<=?""",(row['profile'],row['at'])).fetchone()
             round_id = json.loads(row['payload']).get('roundId', row['id'])
-            if valid and row['rule_id'] == 'tbtc-price':
+            if valid and row['rule_id'] in ('tbtc-price','wbtc-tbtc-price'):
                 from tbtc_alert import valid_delivery
                 valid = valid_delivery(self, row['profile'], json.loads(row['payload']))
             elif valid and row['rule_id'] in ('tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale'):
@@ -435,7 +435,7 @@ class Store:
             if not valid:
                 self.db.execute("UPDATE events SET status='cancelled',error='发送前条件已失效' WHERE id=?", (row['id'],))
                 return False
-            if row['rule_id'] not in site_tasks.FUNDS and row['rule_id'] not in ('test','bot-bark','tbtc-price','tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale') and rule['repeat']:
+            if row['rule_id'] not in site_tasks.FUNDS and row['rule_id'] not in ('test','bot-bark','tbtc-price','wbtc-tbtc-price','tbtc-mint','tbtc-backed-mint','tbtc-btc-deposit','tbtc-large-sale') and rule['repeat']:
                 last = self.db.execute('SELECT at FROM device_dispatch WHERE rule_id=? AND fingerprint=?', (row['rule_id'], row['fingerprint'])).fetchone()
                 if last and now < last['at'] + REPEAT_SECONDS:
                     self.db.execute("UPDATE events SET status='retry',next_at=? WHERE id=?", (last['at'] + REPEAT_SECONDS, row['id']))

@@ -35,6 +35,62 @@ class PriceAlertTests(unittest.TestCase):
                               revision=0,requestId=str(i)*32),{})
             alerts.configure(self.store,profile,dict(target=('1.0026','1.0040')[i],revision=0))
 
+    def wbtc_sample(self,stamp,raw=1003000000000000000,**changes):
+        q=dict(at=stamp,venue='Curve',route='curve',leaders=['kyber','curve'],filterRevision=0,
+               validUntil=stamp+12,rawOut=str(raw))
+        q.update(changes)
+        alerts.SNAPSHOT.with_name('wbtc-tbtc.json').write_text(json.dumps(dict(
+            currency='WBTC',target='tBTC',size=1,filterRevision=0,time=stamp,
+            confirmationPolicy=alerts.DISTINCT_ROUTES,routePolicy=alerts.BEST_POLICIES[-1],confirmed=q)))
+        return dict(q,target='1.0029',asset='WBTC')
+
+    def test_wbtc_opt_in_two_paths_page_solo_and_legacy_setting(self):
+        old=alerts.state(self.store,'alice')
+        self.assertEqual((old['wbtcTarget'],old['wbtcPage'],old['wbtcBark']),(None,False,False))
+        with self.assertRaises(ValueError):
+            alerts.configure(self.store,'alice',dict(revision=1,target=old['target'],wbtcPage=True))
+        new=alerts.configure(self.store,'alice',dict(revision=1,target=old['target'],wbtcTarget='1.0029',wbtcPage=True))
+        self.assertEqual(old['target'],new['target'])
+        self.assertFalse(new['wbtcBark'])
+        self.assertTrue(alerts.configure(self.store,'alice',dict(revision=2,target='1.0027'))['wbtcPage'])
+        page=self.wbtc_sample(time.time())
+        self.assertFalse(alerts.record_page(self.store,'bob',page)['allowed'])
+        self.assertFalse(alerts.record_page(self.store,'alice',dict(page,rawOut='9999999999999999999'))['allowed'])
+        self.assertTrue(alerts.record_page(self.store,'alice',page)['allowed'])
+        self.assertFalse(alerts.record_page(self.store,'alice',page)['allowed'])
+        alerts.tick_prices(self.store)
+        history=alerts.history(self.store,'alice',{})
+        self.assertEqual(history['total'],1)
+        self.assertIn('WBTC',history['items'][0]['body'])
+
+    def test_wbtc_ignores_stale_unconfirmed_or_inconsistent_quotes(self):
+        now=time.time()
+        for changes in [dict(leaders=['curve','curve']),dict(leaders=['kyber']),dict(leaders=['curve','kyber']),
+                        dict(filterRevision=1),dict(validUntil=now-1),dict(rawOut='-1'),dict(route='unknown')]:
+            self.wbtc_sample(now,**changes)
+            self.assertIsNone(alerts.wbtc_sample(now,(0,0)))
+        self.wbtc_sample(now)
+        self.assertIsNone(alerts.wbtc_sample(now+13,(0,0)))
+        self.assertIsNone(alerts.wbtc_sample(now,(1,now)))
+        self.assertIsNone(alerts.wbtc_sample(now,(0,now+1)))
+
+    def test_wbtc_bark_crossing_and_cancellation_do_not_change_cb(self):
+        store=self.store
+        alerts.configure(store,'alice',dict(revision=1,target='1.0026',wbtcTarget='1.0029',wbtcBark=True))
+        base=time.time()
+        for i,price in enumerate((10030,10032,10028,10030)):
+            self.wbtc_sample(base+i,price*10**14)
+            alerts.wbtc_tick(store,base+i,(0,0))
+        rows=store.db.execute('SELECT * FROM events').fetchall()
+        self.assertEqual([(r['profile'],r['rule_id']) for r in rows],[('alice',alerts.WB_RULE)]*2)
+        msg=json.loads(rows[0]['payload'])
+        self.assertTrue(alerts.valid_delivery(store,'alice',msg))
+        self.assertFalse(alerts.valid_delivery(store,'bob',msg))
+        alerts.configure(store,'alice',dict(revision=2,target='1.0026',wbtcBark=False))
+        self.assertTrue(alerts.state(store,'alice')['barkEnabled'])
+        self.assertFalse(alerts.valid_delivery(store,'alice',msg))
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM events WHERE status='cancelled'").fetchone()[0],2)
+
     def test_master_switch_is_personal_preserves_options_and_drops_old_events(self):
         store=self.store
         rules=(alerts.RULE,alerts.MINT_RULE,alerts.LARGE_RULE,alerts.DEPOSIT_RULE,alerts.SALE_RULE)
@@ -162,6 +218,10 @@ class PriceAlertTests(unittest.TestCase):
                 self.assertFalse(self.store.begin_send(e))
 
     def update_price(self,stamp,value):
+        # Feed separate simulated polls even when Windows returns the same wall time twice.
+        last=self.store.db.execute('SELECT max(round_cursor) FROM tbtc_price_alerts').fetchone()[0]
+        if last is not None and time.time()<=last:
+            time.sleep(.002)
         with patch.object(alerts,'sample',return_value=(Decimal(value),'test',int(stamp),'second')):
             alerts.tick(self.store)
 

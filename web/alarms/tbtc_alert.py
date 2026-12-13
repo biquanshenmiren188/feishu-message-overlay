@@ -15,6 +15,7 @@ SNAPSHOT = Path('/var/lib/radar-tbtc/public/quotes.json')
 ROUND_HISTORY = SNAPSHOT.parent.parent / 'quote-rounds.sqlite'
 FILTER_RULES = SNAPSHOT.parent.parent / 'quote-pool-rules.json'
 RULE = 'tbtc-price'
+WB_RULE = 'wbtc-tbtc-price'
 MINT_RULE = 'tbtc-mint'
 LARGE_RULE = 'tbtc-backed-mint'
 DEPOSIT_RULE = 'tbtc-btc-deposit'
@@ -67,6 +68,11 @@ def initialize(store):
             hits INTEGER NOT NULL DEFAULT 0, fired INTEGER NOT NULL DEFAULT 0)""")
         store.db.execute("""CREATE TABLE IF NOT EXISTS tbtc_quote_health(
             profile TEXT PRIMARY KEY,since REAL NOT NULL,warned REAL NOT NULL DEFAULT 0)""")
+        store.db.execute("""CREATE TABLE IF NOT EXISTS wbtc_tbtc_alerts(
+            profile TEXT PRIMARY KEY, target TEXT, page INTEGER, bark INTEGER,
+            changed REAL, last REAL DEFAULT 0, fired INTEGER DEFAULT 0, revision INTEGER DEFAULT 0)""")
+        store.db.execute("""CREATE TABLE IF NOT EXISTS wbtc_tbtc_page(
+            profile TEXT, at REAL, venue TEXT, target TEXT, price TEXT, PRIMARY KEY(profile,at,target))""")
         columns={r['name'] for r in store.db.execute('PRAGMA table_info(tbtc_price_alerts)')}
         if 'master_enabled' not in columns:
             store.db.execute('ALTER TABLE tbtc_price_alerts ADD COLUMN master_enabled INTEGER NOT NULL DEFAULT 1')
@@ -150,7 +156,10 @@ def sample(now, book=None, version=None):
 def state(store, profile):
     with store.lock:
         row = store.db.execute('SELECT * FROM tbtc_price_alerts WHERE profile=?',(profile,)).fetchone()
-        return dict(target=row['target'] if row else None, revision=row['revision'] if row else 0,
+        w=store.db.execute('SELECT * FROM wbtc_tbtc_alerts WHERE profile=?',(profile,)).fetchone()
+        return dict(wbtcTarget=w['target'] if w else None, wbtcPage=bool(w and w['page']),
+                    wbtcBark=bool(w and w['bark']),wbtcSince=w['changed'] if w else 0,
+                    target=row['target'] if row else None, revision=row['revision'] if row else 0,
                     masterEnabled=bool(row['master_enabled']) if row else True,
                     masterSince=row['master_since'] if row else 0,
                     saleEnabled=bool(row and row['sale_since'] is not None),
@@ -202,6 +211,8 @@ def page_quote_mode(data,now):
 
 
 def record_page(store,profile,data):
+    if data.get("asset")=="WBTC":
+        return record_wbtc(store,profile,data)
     at,venue,raw=data.get('at'),data.get('venue'),data.get('rawOut')
     if (type(at) not in (float,int) or not math.isfinite(at) or not -10<=time.time()-at<=120
             or not isinstance(venue,str) or not 1<=len(venue)<=64 or not venue.isprintable()
@@ -234,7 +245,7 @@ def history(store,profile,query):
     sql="""WITH deliveries AS (
         SELECT at,rule_id,json_extract(payload,'$.title') title,json_extract(payload,'$.body') body,
                coalesce(json_extract(payload,'$.tx'),json_extract(payload,'$.outpoint'),'') ref,status,id
-        FROM events WHERE profile=? AND at BETWEEN ? AND ? AND rule_id IN (?,?,?,?,?)
+        FROM events WHERE profile=? AND at BETWEEN ? AND ? AND rule_id IN (?,?,?,?,?,?)
     ), alerts AS (
         SELECT at,rule_id,title,body,ref,json_group_array(status) statuses,json_group_array(id) ids FROM deliveries
         GROUP BY at,rule_id,title,body,ref
@@ -242,10 +253,13 @@ def history(store,profile,query):
             ELSE '页面报价达标 · ' END||venue,'1 cbBTC ≈ '||price||' tBTC · 目标 '||target,'','[]','[]'
         FROM tbtc_page_history LEFT JOIN tbtc_page_quote_modes USING(profile,at,venue,target)
         WHERE profile=? AND at BETWEEN ? AND ?
+        UNION ALL SELECT at,'page','WBTC 页面两条路线达标 · '||venue,
+          '1 WBTC ≈ '||price||' tBTC · 目标 '||target,'','[]','[]' FROM wbtc_tbtc_page
+          WHERE profile=? AND at BETWEEN ? AND ?
     ) SELECT at,rule_id,title,body,statuses,ids,COUNT(*) OVER () total FROM alerts
     ORDER BY at DESC,rule_id,title,body,ref LIMIT 6 OFFSET ?"""
     with store.lock:
-        rows=store.db.execute(sql,(*bounds,RULE,MINT_RULE,LARGE_RULE,DEPOSIT_RULE,SALE_RULE,*bounds,(page-1)*6)).fetchall()
+        rows=store.db.execute(sql,(*bounds,RULE,MINT_RULE,LARGE_RULE,DEPOSIT_RULE,SALE_RULE,WB_RULE,*bounds,*bounds,(page-1)*6)).fetchall()
         items=[]
         for r in rows:
             item=dict(at=r['at'],kind=r['rule_id'],title=r['title'],body=r['body'],statuses=json.loads(r['statuses']))
@@ -289,7 +303,8 @@ def set_master(store, profile, data):
             VALUES(?,1,?,?,?) ON CONFLICT(profile) DO UPDATE SET revision=revision+1,
             master_enabled=excluded.master_enabled,master_since=excluded.master_since,
             round_cursor=excluded.round_cursor,hits=0,fired=0,last_sample=NULL""",(profile,enabled,now,now))
-        for rule in (RULE,SALE_RULE,MINT_RULE,LARGE_RULE,DEPOSIT_RULE):
+        store.db.execute('UPDATE wbtc_tbtc_alerts SET last=0,fired=0,changed=? WHERE profile=?',(now,profile))
+        for rule in (RULE,WB_RULE,SALE_RULE,MINT_RULE,LARGE_RULE,DEPOSIT_RULE):
             store.cancel(profile,rule)
         if enabled:
             for col in ('sale_since','mint_since','large_mint_since','deposit_since'):
@@ -324,12 +339,25 @@ def configure(store, profile, data):
         if not all(type(x) is bool for x in (page,bark,mint,large,deposit,sale)):
             raise ValueError('提醒方式无效')
         large_changed=(large,large_min)!=(old['largeMintEnabled'],old['largeMintThreshold'])
-        if not sale_changed and not deposit_changed and not large_changed and (target,page,bark,mint,minimum)==(old['target'],old['pageEnabled'],old['barkEnabled'],old['mintEnabled'],old['mintThreshold']):
+        wb = data.get('wbtcTarget',old['wbtcTarget'])
+        wp,wbark = data.get('wbtcPage',old['wbtcPage']),data.get('wbtcBark',old['wbtcBark'])
+        if type(wp) is not bool or type(wbark) is not bool or (wb is None and (wp or wbark)) or (wb is not None and
+                (not isinstance(wb,str) or not re.fullmatch(r'[0-9]{1,8}(?:\.[0-9]{1,4})?',wb) or Decimal(wb)<=0)):
+            raise ValueError('请先填写 WBTC 目标价，大于零且最多四位小数')
+        wb_changed = (wb,wp,wbark)!=(old['wbtcTarget'],old['wbtcPage'],old['wbtcBark'])
+        if not wb_changed and not sale_changed and not deposit_changed and not large_changed and (target,page,bark,mint,minimum)==(old['target'],old['pageEnabled'],old['barkEnabled'],old['mintEnabled'],old['mintThreshold']):
             return old
         store.db.execute("""INSERT INTO tbtc_price_alerts(profile,target,revision,page_enabled,bark_enabled)
                             VALUES(?,?,?,?,?) ON CONFLICT(profile) DO UPDATE SET target=excluded.target,
                             revision=excluded.revision,page_enabled=excluded.page_enabled,bark_enabled=excluded.bark_enabled""",
                          (profile,target,old['revision']+1,page,bark))
+        if wb_changed:
+            if (wb,wbark) != (old['wbtcTarget'],old['wbtcBark']):
+                store.cancel(profile,WB_RULE)
+                store.db.execute("""INSERT OR REPLACE INTO wbtc_tbtc_alerts(profile,target,page,bark,changed)
+                                    VALUES(?,?,?,?,?)""",(profile,wb,wp,wbark,time.time()))
+            else:
+                store.db.execute('UPDATE wbtc_tbtc_alerts SET page=? WHERE profile=?',(wp,profile))
         if sale_changed:
             store.db.execute('UPDATE tbtc_price_alerts SET sale_threshold=?,sale_since=? WHERE profile=?',
                              (sale_min,time.time() if sale else None,profile))
@@ -657,6 +685,7 @@ class QuoteMonitor:
 def tick_prices(store):
     now = time.time()
     version=filter_version()
+    wbtc_tick(store,now,version)
     if version is None:return
     start = max(site_tasks.since(RULE),version[1])
     if now < start: return
@@ -707,6 +736,12 @@ def tick(store):
 
 
 def valid_delivery(store, profile, payload):
+    if payload.get("asset")=="WBTC":
+        cfg=state(store,profile)
+        version=filter_version()
+        return bool(version and cfg["masterEnabled"] and cfg["wbtcBark"] and cfg["wbtcTarget"]
+                    and cfg["wbtcTarget"]==payload.get("target") and version[0]==payload.get("filterRevision")
+                    and payload.get("quoteAt",0)>=max(version[1],cfg["wbtcSince"],cfg["masterSince"],site_tasks.since(WB_RULE)))
     row=store.db.execute('SELECT target FROM tbtc_price_alerts WHERE profile=? AND master_enabled=1 AND bark_enabled=1',(profile,)).fetchone()
     if not row or not row['target'] or row['target']!=payload.get('target'):
         return False
@@ -716,6 +751,73 @@ def valid_delivery(store, profile, payload):
     if version[0] and payload.get('quoteGapAt',payload.get('quoteAt',0)) < version[1]:
         return False
     if 'quoteGapAt' in payload:
-        state=store.db.execute("SELECT warned FROM tbtc_quote_health WHERE profile=?",(profile,)).fetchone()
-        return bool(state and state['warned']==payload['quoteGapAt'])
+        health=store.db.execute("SELECT warned FROM tbtc_quote_health WHERE profile=?",(profile,)).fetchone()
+        return bool(health and health['warned']==payload['quoteGapAt'])
     return True
+
+
+def wbtc_sample(now,version):
+    if version is None:
+        return
+    try:
+        data=json.loads(SNAPSHOT.with_name("wbtc-tbtc.json").read_bytes())
+        q=data["confirmed"]
+        if not q or data["currency"]!="WBTC" or data["target"]!="tBTC" or data["size"]!=1:
+            return
+        if (data["confirmationPolicy"]!=DISTINCT_ROUTES or data["routePolicy"]!=BEST_POLICIES[-1]
+                or data["filterRevision"]!=version[0] or q["filterRevision"]!=version[0]
+                or not isinstance(q["leaders"],list) or len(q["leaders"])!=2
+                or len(set(q["leaders"]))!=2 or not set(q["leaders"])<=MARKET_SOURCES
+                or q["route"]!=q["leaders"][1] or not 0<=now-data["time"]<12
+                or not max(version[1],site_tasks.since(WB_RULE))<=q["at"]<=now<q["validUntil"]<=q["at"]+12.001
+                or not isinstance(q["venue"],str) or not re.fullmatch(r"[0-9]{1,30}",q["rawOut"]) or int(q["rawOut"])<=0):
+            return
+        return q,Decimal(q["rawOut"]).scaleb(-18)
+    except (KeyError,TypeError,ValueError,OSError):
+        return
+
+
+def record_wbtc(store,profile,data):
+    with store.lock,store.db:
+        sample=wbtc_sample(time.time(),filter_version())
+        state_now=state(store,profile)
+        if not sample or not state_now["masterEnabled"] or not state_now["wbtcPage"]:
+            return {"ok":True,"allowed":False}
+        q,price=sample
+        target=state_now["wbtcTarget"]
+        if (not target or data.get("target")!=target or price<Decimal(target)
+                or q["at"]<max(state_now["masterSince"],state_now["wbtcSince"])
+                or any(data.get(k)!=q[k] for k in ("at","rawOut","venue","filterRevision"))):
+            return {"ok":True,"allowed":False}
+        result=store.db.execute("INSERT OR IGNORE INTO wbtc_tbtc_page VALUES(?,?,?,?,?)",
+                                (profile,q["at"],q["venue"],target,format(price,'.4f')))
+        store.db.execute("DELETE FROM wbtc_tbtc_page WHERE profile=? AND at<?",(profile,time.time()-30*86400))
+        return {"ok":True,"allowed":result.rowcount==1}
+
+
+def wbtc_tick(store,now,version):
+    sample=wbtc_sample(now,version)
+    if not sample:
+        return
+    q,price=sample
+    at=q["at"]
+    with store.lock,store.db:
+        profiles=store.db.execute("""SELECT w.*,t.master_since FROM wbtc_tbtc_alerts w JOIN tbtc_price_alerts t
+             USING(profile) WHERE master_enabled=1 AND w.bark=1 AND w.target IS NOT NULL AND w.last<?""",(at,)).fetchall()
+        for w in profiles:
+            if at<max(w["master_since"],w["changed"]):
+                continue
+            profile=w["profile"]
+            reached=price>=Decimal(w["target"])
+            if reached and (not w["fired"] or w["revision"]!=version[0]):
+                clock=time.strftime('%H:%M:%S',time.gmtime(at+28800))
+                msg=dict(title='WBTC → tBTC 两条路线已达 '+w["target"],
+                         body=f"触发时 1 WBTC ≈ {price:.4f} tBTC · {q['venue']} · {clock}（北京）",
+                         asset="WBTC",target=w["target"],quoteAt=at,quotePrice=str(price),venue=q["venue"],
+                         quoteMode=BEST_MODE,filterRevision=version[0],group="tBTC 价格报警",
+                         level="critical",url="https://leida.shenmiren.work/radar/tbtc/")
+                devices=store.db.execute("SELECT * FROM devices WHERE profile=?",(profile,)).fetchall()
+                for device in devices or [None]:
+                    store.event(profile,WB_RULE,msg,device,now)
+            store.db.execute("UPDATE wbtc_tbtc_alerts SET fired=?,last=?,revision=? WHERE profile=?",
+                             (reached,at,version[0],profile))

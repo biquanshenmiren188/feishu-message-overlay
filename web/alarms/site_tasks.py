@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 
 ROOT = Path('/var/lib/radar-features')
-SOURCES = {'tbtc-price': ('alarm-price',), 'tbtc-large-sale': ('alarm-sale',),
+SOURCES = {'wbtc-tbtc-price': ('alarm-price','quotes'), 'tbtc-price': ('alarm-price',), 'tbtc-large-sale': ('alarm-sale',),
            'tbtc-btc-deposit': ('alarm-deposit',), 'tbtc-mint': ('alarm-mint',),
            'tbtc-backed-mint': ('alarm-mint',)}
 
