@@ -14,6 +14,9 @@ public partial class MainWindow
         var snapshot=Snapshot(4,"pin1");
         var cloud=new CloudMessageSource(_=>Task.FromResult(JsonDocument.Parse(Volatile.Read(ref snapshot))),TimeSpan.FromMilliseconds(50),pushCode:"12345678");
         source=cloud;cloud.Activity+=ScheduleRead;store.Start(DateTimeOffset.UtcNow.AddMinutes(-30));
+        // Force overflow even on large displays. A non-scrolling fixture can
+        // otherwise hide lost reconnect positioning on a developer machine.
+        Width=322;Height=330;
         AutoJoined.IsChecked=true;reader.Configure(5,DateTimeOffset.UtcNow);AutoScroll.IsChecked=true;verifyReadingTimer=true;
         async Task Until(Func<bool> predicate){for(var i=0;i<150&&!predicate();i++)await Task.Delay(20);if(!predicate())throw new InvalidOperationException("Cloud WPF contract timeout");await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);}
         await Until(()=>displayed.Count==4&&PinnedCard.Content is not null);
@@ -36,8 +39,16 @@ public partial class MainWindow
         await Until(()=>cloud.State==LinkState.Reconnecting);
         Volatile.Write(ref snapshot,Snapshot(8,"pin3"));
         await Until(()=>readingQueue.Length==8 && displayed.LastOrDefault()?.Id==readingQueue.Last().Id);
-        if(Math.Abs(MessageScroll.VerticalOffset-MessageScroll.ScrollableHeight)>2 || !displayed.Select(m=>m.Id).SequenceEqual(readingQueue.Select(m=>m.Id)))throw new InvalidOperationException("Cloud reconnect must show latest full viewport");
+        if(MessageScroll.ScrollableHeight<1||Math.Abs(MessageScroll.VerticalOffset-MessageScroll.ScrollableHeight)>2 || !displayed.Select(m=>m.Id).SequenceEqual(readingQueue.Select(m=>m.Id)))throw new InvalidOperationException("Cloud reconnect must show latest full viewport");
         checks.Add("reconnected_cloud_skips_backlog_and_shows_latest_viewport");
+        MessageScroll.ScrollToTop();PauseReading();
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        Volatile.Write(ref snapshot,Snapshot(8,"pin3").Replace("\"sourceConnected\":true","\"sourceConnected\":false"));
+        await Until(()=>cloud.State==LinkState.Reconnecting);
+        Volatile.Write(ref snapshot,Snapshot(8,"pin3"));
+        await Until(()=>cloud.State==LinkState.Connected&&shownCloud?.SourceRevision==3);
+        if(!followingPaused||MessageScroll.VerticalOffset>2)throw new InvalidOperationException("Reconnect interrupted a manual reading pause");
+        checks.Add("manual_reading_does_not_jump_on_source_reconnect");
         Sound.IsChecked=true;AutoScroll.IsChecked=false;
         var ruleCount=0;
         string WithRules(object[] fresh,Dictionary<string,string> decisions)

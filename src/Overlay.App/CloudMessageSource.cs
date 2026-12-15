@@ -9,7 +9,7 @@ namespace Overlay.App;
 internal enum CloudPhase { Waiting, Live, Holding, Expired }
 internal sealed record CloudFrame(DesktopRuleDecisions Rules, IReadOnlyDictionary<string,string> Groups,
     string PinnedGroupId, IncomingMessage? Pinned, IReadOnlyList<IncomingMessage> PinnedHistory,
-    string PinHistorySignature, JsonElement? Opportunities, DateTimeOffset CheckedAt, long Stamp, long Epoch);
+    string PinHistorySignature, JsonElement? Opportunities, DateTimeOffset CheckedAt, long Stamp, long Epoch, long SourceRevision);
 
 internal sealed class CloudMessageSource : IMessageSource
 {
@@ -72,7 +72,8 @@ internal sealed class CloudMessageSource : IMessageSource
     internal event Action? Activity;
     internal LinkState State{get;private set;}=LinkState.Connecting;
     internal bool StateLoaded{get;private set;}
-    internal long ConnectionRevision{get;private set;}
+    private bool sourceConnected;
+    private long sourceRevision;
     internal IReadOnlyDictionary<string,string> Groups{get;private set;}=new Dictionary<string,string>();
     internal IncomingMessage? Pinned{get;private set;}
     internal IReadOnlyList<IncomingMessage> PinnedHistory{get;private set;}=[];
@@ -164,8 +165,11 @@ internal sealed class CloudMessageSource : IMessageSource
                     foreach(var key in seen.Where(p=>DateTimeOffset.UtcNow-p.Value>TimeSpan.FromMinutes(30)).Select(p=>p.Key).ToArray())seen.Remove(key);
                     foreach(var message in normal.OrderBy(m=>m.SentAt))
                     {if(DateTimeOffset.UtcNow-message.SentAt>=TimeSpan.FromMinutes(30)||seen.ContainsKey(message.Id))continue;if(seen.Count>=10000)throw new JsonException();seen[message.Id]=DateTimeOffset.UtcNow;if(pending.Count==100)pending.Dequeue();pending.Enqueue(message);}
-                    verified=new(Rules,Groups,PinnedGroupId,Pinned,PinnedHistory,PinHistorySignature,Opportunities,clock.GetUtcNow(),clock.GetTimestamp(),epoch);
-                    if(connected && State!=LinkState.Connected)ConnectionRevision++;
+                    // Only an explicit source transition restarts live following.
+                    // A failed rule poll tells us nothing about that source.
+                    if(connected&&!sourceConnected)sourceRevision++;
+                    sourceConnected=connected;
+                    verified=new(Rules,Groups,PinnedGroupId,Pinned,PinnedHistory,PinHistorySignature,Opportunities,clock.GetUtcNow(),clock.GetTimestamp(),epoch,sourceRevision);
                     State=connected?LinkState.Connected:LinkState.Reconnecting;
                 }
                 // Retain only validated components, without re-serializing unchanged data.

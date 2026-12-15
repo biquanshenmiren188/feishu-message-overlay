@@ -181,7 +181,12 @@ public partial class MainWindow : Window
                     SetStatus(expired?$"已过期 · {stamp} 快照 UTC+8 · 正在重新校验":"正在重试 · 保留已查看的消息");
                     return;
                 }
-                if(before is null&&shownCloud is not null&&!followingPaused)focusCloudLatest=true;
+                if(shownCloud is not null&&!followingPaused&&
+                    (before is null||AutoScroll.IsChecked==true&&before.SourceRevision!=shownCloud.SourceRevision))
+                {
+                    focusCloudLatest=true;
+                    renderedRevision=-1;
+                }
                 opportunityBoard.Rules=shownCloud?.Rules??DesktopRuleDecisions.Blocked;
                 var code=pushBinding?.Code;
                 opportunityBoard.ManageRules=opportunitySource.CanManage&&code is {Length:8}?request=>SendScopedCoinRulesAsync(code,request):null;
