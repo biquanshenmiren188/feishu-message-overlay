@@ -11,7 +11,7 @@ public partial class MainWindow
     {
         internal int Checks,Downloads;
         internal readonly TaskCompletionSource<(string Json,bool Private)> Response=new();
-        public Task<(string Json,bool Private)> LatestAsync(CancellationToken ct){Checks++;return Response.Task;}
+        public Task<(string Json,bool Private)> LatestAsync(CancellationToken ct,bool allowPrivate=true){Checks++;return Response.Task.WaitAsync(ct);}
         public async Task DownloadAsync(DesktopRelease release,bool isPrivate,string zip,CancellationToken ct){Downloads++;await File.WriteAllTextAsync(zip,"invalid synthetic package",ct);}
         public void Dispose(){}
     }

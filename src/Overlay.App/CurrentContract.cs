@@ -12,6 +12,7 @@ public partial class MainWindow
         ProcessLifecycle.Contract(output);
         LocalStorage.LocationContract();
         await RunManualUpdateContractAsync(output);
+        await RunOptInUpdateContractAsync(output);
         RunCloudLayoutContract(output);
         void Check(bool ok,string reason){if(!ok)throw new InvalidOperationException(reason);}
         var clock=new MessageTime();

@@ -1,5 +1,7 @@
 # Windows 小窗与 iPhone Duo 阅读适配
 
+> 下文记录了 `v2026.12.15.1` 的预发布验收。后续 Windows 正式版 `v2026.12.16.1` 包含这些修改，并新增由用户主动开启的[自动升级](../AUTO-UPDATE.md)。手机和网页入口无需安装 Windows 包。
+
 2026-12-16 00:09:08（UTC+8）更新了 BOT 网页和主屏幕入口。两端使用[同一提交](https://github.com/biquanshenmiren188/feishu-message-overlay/commit/271b01c5f03d3fe5fcc67129f223c3fbaccdcf8b)，Windows 版本为 `v2026.12.15.1`。本次交付可独立运行的 Windows x64 包，未变更公开自动更新通道。
 
 ## 阅读和断线

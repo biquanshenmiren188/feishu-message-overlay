@@ -279,6 +279,13 @@ public partial class App : Application
             if(!first){restoreSignal.Set();instance.Dispose();instance=null;Shutdown();return;}
             ProcessLifecycle.Start(e.Args.Contains("--background"));
             DispatcherUnhandledException+=(_,error)=>ProcessLifecycle.Write("exception","dispatcher",error.Exception);
+            // Before creating any UI, connections or recovery watcher. Never interrupt an active session.
+            if(await DesktopAutoUpdate.TryInstallAtStartupAsync(e.Args))
+            {
+                ProcessLifecycle.ExitReason="automatic_update";
+                Shutdown();
+                return;
+            }
             restoreStop=new CancellationTokenSource();var token=restoreStop.Token;
             _=Task.Run(()=>
             {
@@ -338,7 +345,7 @@ public partial class App : Application
                 var receipt=e.Args.SkipWhile(a=>a!="--update-health-receipt").Skip(1).FirstOrDefault();
                 if(receipt is not null&&Preferences.LoadState is "loaded" or "missing")DesktopAutoUpdate.WriteHealthReceipt(receipt);
             }
-            window.StartDesktopUpdates();
+            _=window.StartDesktopUpdatesAsync(e.Args.Contains("--update-health-receipt"));
             await window.RestoreConfiguredConnectionAsync();return;
         }
         var smokeOutput = e.Args.SkipWhile(a => a != "--smoke-test").Skip(1).FirstOrDefault();
