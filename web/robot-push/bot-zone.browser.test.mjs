@@ -139,6 +139,10 @@ for (const [engine,width,height,entry] of [
         contentType:pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':pathname.endsWith('.html')?'text/html; charset=utf-8':'application/octet-stream'}); }
       catch(error){if(error.code!=='ENOENT'&&error.code!=='ENOTDIR')throw error;}
     }
+    // The deployed notice sound is copied from assets during publication.
+    if (['robot-push/notice.wav','push-test/notice.wav'].includes(rel)) {
+      return route.fulfill({body:await readFile(path.join(web,'../assets/audio/notice.wav')),contentType:'audio/wav'});
+    }
     return route.fulfill({status:404,body:''});
   });
   const base=`https://leida.shenmiren.work/radar/${entry}/`;
@@ -523,12 +527,14 @@ for (const [engine,width,height,entry] of [
     const tails = Array.from(board.querySelectorAll('.bp-card-foot')).slice(0,firstRow.length)
       .map(el => el.getBoundingClientRect().bottom);
     const title = board.querySelector('.bp-card h2');
+    const card = title.closest('.bp-card'), style = getComputedStyle(card);
+    const contentWidth = card.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const ruler = document.createElement('span');
     ruler.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:100px;height:1px';
     title.append(ruler);
     const rulerWidth = ruler.getBoundingClientRect().width;
     ruler.remove();
-    return {title:textWidth('.bp-board .bp-card h2'), fontSize:parseFloat(getComputedStyle(title).fontSize),
+    return {title:textWidth('.bp-board .bp-card h2'), fontSize:parseFloat(getComputedStyle(title).fontSize), contentWidth,
       ruler:rulerWidth, feed:textWidth('#feed time'),
       card:cards[0].width, board:board.getBoundingClientRect().width, fullRow:firstRow.length<cards.length,
       rightGap:board.getBoundingClientRect().right-firstRow.at(-1).right,
@@ -587,7 +593,14 @@ for (const [engine,width,height,entry] of [
       assert.equal(await readout.textContent(),percent+'%');
       const after = await measure(), hint = JSON.stringify({width,view,percent,before,after});
       assert.ok(Math.abs(after.ruler-percent)<.2,hint);
-      assert.ok(Math.abs(after.title - before.title * percent / 100) < 1,hint);
+      // compact.css uses a 15px heading inside @container(max-width:270px).
+      // At high zoom the narrow card crosses that breakpoint. Its measured
+      // text must match both the resolved CSS size and the physical zoom.
+      if (Math.abs(after.fontSize - before.fontSize) > .01) {
+        assert.ok(Math.abs(before.fontSize - 17) < .01 && Math.abs(after.fontSize - 15) < .01 &&
+          before.contentWidth > 270 && after.contentWidth <= 270.5, hint);
+      }
+      assert.ok(Math.abs(after.title - before.title * after.fontSize / before.fontSize * percent / 100) < 1,hint);
       if (view==='卡片') {
         assert.ok(after.card >= previousCard-2,hint);
         if (after.fullRow) assert.ok(Math.abs(after.rightGap)<2,hint);

@@ -114,7 +114,7 @@ export function cardNode(c, matrix) {
   copy.setAttribute('aria-live','polite');
   copy.onclick=async()=>{
     // Read the displayed status at click time: retained cards can expire without rebuilding.
-    const payload=strategyPayload || [...card.children].filter(n=>n!==footer&&!n.classList.contains('bp-row')).map(n=>n.innerText).filter(Boolean).join('\n')+`\n更新时间：${clock(d.updatedAt)}`+(safeRadar(d.radarUrl)?`\n${safeRadar(d.radarUrl)}`:'');
+    const payload=strategyPayload || [...(copy.closest('.bp-card')||card).children].filter(n=>n!==footer&&!n.classList.contains('bp-row')).map(n=>n.innerText).filter(Boolean).join('\n')+`\n更新时间：${clock(d.updatedAt)}`+(safeRadar(d.radarUrl)?`\n${safeRadar(d.radarUrl)}`:'');
     try{if(!await copyText(payload))return;copy.textContent='已复制';copy.setAttribute('aria-label',`${copyKind}已复制`);copy.title='复制成功';}
     catch{copy.textContent='重试复制';copy.setAttribute('aria-label',`${copyKind}复制失败，请重试`);copy.title='复制未成功，请再点一次';}
   };

@@ -2,8 +2,8 @@ import {FeedStore} from './feed-color.js?v=20261028-feed1';
 import {isSSZone,isStockZone,ordinarySoundRanks,PinSoundTracker,stockGroupMatches,validGroupId,zoneMessage} from './feed-zone.js';
 import {filterBotMessage,filterActive,matchesSignal} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken} from './bot-filters.js';
-
-export const DECISION_TTL=10000;
+import {createPolicyRefresh, DECISION_TTL} from './policy-refresh.js';
+export {DECISION_TTL};
 export function fingerprintText(message){
   const fields=['id','title','body','sentAt'].map(key=>message?.[key]);
   return fields.every(value=>typeof value==='string')?JSON.stringify(fields):null;
@@ -139,58 +139,58 @@ export class FeedPolicyState {
 }
 
 export function createFeedPolicy(onChange,{publicOnly=false}={}){
-  const state=new FeedPolicyState();let identity='',epoch=0,request=null,expiration=null,lastFetch=0,lastProjection='';
-  state.setFilters(getBotFilters(),botFiltersReady());
+  const state=new FeedPolicyState();
+  let lastProjection='', outage=false, resetPosition=false;
   const token=()=>publicOnly?'':botProfileToken();
   function publish(zoneChanged=false){
-    const now=Date.now(),projection=state.project(now),text=JSON.stringify(projection),audible=state.takeAudible(now);
-    if(zoneChanged||text!==lastProjection||audible.length){lastProjection=text;onChange(projection,{audible,emptyMessage:state.emptyMessage(now),zoneChanged});}
-    else onChange(null,{audible:[],emptyMessage:state.emptyMessage(now)});
+    const now=Date.now(),projection=state.project(now),audible=state.takeAudible(now);
+    const waiting=!!state.token&&(outage||!!state.data&&now-state.receivedAt>=DECISION_TTL);
+    if(waiting)state.pendingSound.clear();
+    const key=JSON.stringify([projection,waiting]);
+    const changed=zoneChanged||resetPosition||key!==lastProjection||audible.length>0;
+    const info={audible,emptyMessage:state.emptyMessage(now),zoneChanged,waiting,resetPosition};
+    lastProjection=key;
+    resetPosition=false;
+    onChange(changed?projection:null,info);
     document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(now)}));
   }
-  function syncIdentity(){
-    const next=token();if(next!==identity){identity=next;epoch++;request?.controller.abort();request=null;clearTimeout(expiration);state.reset(next);state.setFilters(getBotFilters(),botFiltersReady());publish();}
-    return next;
-  }
-  function invalidate(){epoch++;request?.controller.abort();request=null;clearTimeout(expiration);state.invalidate();publish();}
-  async function refresh(){
-    const auth=syncIdentity();if(!auth||request||document.hidden)return;
-    const own={auth,epoch,controller:new AbortController()};request=own;lastFetch=Date.now();
-    const timeout=setTimeout(()=>own.controller.abort(),7000);
-    try{
-      const response=await fetch('/radar/push-test/api/message-decisions',{headers:{Authorization:'Bearer '+auth},cache:'no-store',redirect:'error',signal:own.controller.signal});
-      if(request!==own||auth!==token()||epoch!==own.epoch)return;
-      if(!response.ok)throw Error('消息规则同步失败');
-      const data=await response.json();if(request!==own||auth!==token()||epoch!==own.epoch)return;
-      state.accept(data,Date.now());clearTimeout(expiration);
-      expiration=setTimeout(()=>{if(epoch===own.epoch){state.invalidate();publish();void refresh();}},DECISION_TTL);
-    }catch{if(request===own&&auth===token()&&epoch===own.epoch){state.invalidate();clearTimeout(expiration);}}
-    finally{clearTimeout(timeout);if(request===own){request=null;syncIdentity();publish();}}
-  }
+  const rules=createPolicyRefresh({
+    channel:'feed',token,endpoint:auth=>auth?'message-decisions':null,
+    reset(auth){
+      resetPosition=true;
+      outage=false;
+      state.reset(auth);
+      state.setFilters(getBotFilters(),botFiltersReady());
+    },
+    accept(data,now){state.accept(data,now);outage=false;},
+    unavailable(_status,transient){
+      state.invalidate();
+      outage=transient;
+      resetPosition=!transient;
+    },
+    publish
+  });
   async function receive(batch){
-    syncIdentity();state.ingest(batch);publish();
+    rules.sync();state.ingest(batch);publish();
     const missing=[...state.raw].filter(([id])=>!state.hashes.has(id));
     await Promise.all(missing.map(async([id,message])=>{const text=fingerprintText(message);try{state.recordHash(id,text,await fingerprintMessage(message));}catch{/* Bound rows remain pending without proof. */}}));
-    syncIdentity();publish();if(Date.now()-lastFetch>=1000)void refresh();
+    rules.sync();publish();rules.changed();
   }
-  const wake=()=>{syncIdentity();publish();void refresh();};
   window.addEventListener('radar-bot-filters-changed',()=>{
     state.setFilters(getBotFilters(),botFiltersReady());
     if(isStockZone())return;
     state.changeZone(Date.now());
-    syncIdentity();publish(true);
+    rules.sync();publish(true);
   });
   window.addEventListener('radar-bot-zone-change',()=>{
     // A pending decision belongs to an earlier view, even when it arrives
     // after the user switches back. Existing messages are always quiet.
     state.changeZone(Date.now());
-    syncIdentity();publish(true);
+    rules.sync();publish(true);
   });
-  window.addEventListener('storage',event=>{if(!event.key||['radar-settings-token','radar-test-token','radar-settings-signed-out','radar-rules-revision'].includes(event.key)){if(event.key==='radar-rules-revision')invalidate();wake();}});
-  document.addEventListener('radar-profile-changing',()=>{invalidate();syncIdentity();queueMicrotask(wake);});
-  document.addEventListener('radar-rules-saved',()=>{invalidate();wake();});
-  document.addEventListener('radar-feed-policy-request',()=>{syncIdentity();document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(Date.now())}));});
-  window.addEventListener('focus',wake);document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
-  syncIdentity();setTimeout(refresh,0);setInterval(()=>{syncIdentity();publish();if(Date.now()-lastFetch>=3000)void refresh();},1000);
+  document.addEventListener('radar-feed-policy-request',()=>{
+    if(rules.sync())publish();
+    else document.dispatchEvent(new CustomEvent('radar-feed-policy-snapshot',{detail:state.blockedSnapshot(Date.now())}));
+  });
   return {receive};
 }

@@ -1,0 +1,335 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+let playwright;
+try {playwright=createRequire(import.meta.url)('playwright');}
+catch(error){if(process.env.RADAR_BROWSER_TESTS==='1')throw error;}
+const roots=[process.env.BOT_ZONE_CANDIDATE,process.env.BOT_ZONE_BASELINE,
+  fileURLToPath(new URL('..',import.meta.url))].filter(Boolean);
+
+// Exercise real HTML and modules. All pushes, accounts and responses live in
+// this isolated context. Nothing may contact an external or production host.
+async function staticAsset(route){
+  const url=new URL(route.request().url());
+  if(url.hostname!=='reader.test'||!url.pathname.startsWith('/radar/'))return route.abort();
+  const rel=url.pathname.slice(7).replace(/\/$/,'/index.html');
+  for(const root of roots){
+    try {
+      const body=await readFile(path.join(root,rel));
+      return route.fulfill({body,contentType:rel.endsWith('.js')?'text/javascript':
+        rel.endsWith('.css')?'text/css':rel.endsWith('.html')?'text/html; charset=utf-8':'application/octet-stream'});
+    }catch(error){if(!['ENOENT','ENOTDIR'].includes(error.code))throw error;}
+  }
+  return route.fulfill({status:404,body:''});
+}
+
+function synthetic({autoplay,auth,count}){
+  const ports=[],start=Date.now()-50000;
+  window.bad={};
+  window.totalCards=18;
+  window.allowedCards=18;
+  window.deliver=count=>{
+    window.rows=Array.from({length:count},(_,i)=>({
+      id:'m'+(i+1),senderType:'bot',title:'SAMPLE'+(i+1)+' | FF R1 | 盘口差 +1.12% | GT→BG',
+      groupId:'1'.repeat(64),body:'盘口差 +0.54%',sentAt:new Date(start+(i+1)*1000).toISOString(),actions:[]
+    }));
+    notify('feed');
+  };
+  function data(name){
+    const time=new Date().toISOString();
+    if(name==='feed')return {messages:rows.slice(-30),sourceConnected:true,updatedAt:time,pinned:null};
+    const active=Array.from({length:totalCards},(_,i)=>({
+      id:'c'+i,strategy:'FF',pair:'p'+i,asset:i>=18?'AAA'+i:'ASSET'+String(i).padStart(2,'0'),
+      enteredAt:new Date(start).toISOString(),updatedAt:time,validUntil:new Date(Date.now()+120000).toISOString(),
+      trigger:'v2_price_window',v2Residual:{level:1,bps:15},radarUrl:'https://reader.test/radar/?q=EXAMPLE',
+      details:{legs:['GATE','BITGET'].map(exchange=>({exchange,spot:false,symbol:'EXAMPLEUSDT',volume:1e6})),
+        netBps:20,marketBps:30,p75Bps:40}
+    }));
+    return {status:'connected',receivedAt:time,snapshot:{sampledAt:time,complete:true,active}};
+  }
+  window.notify=filter=>{
+    for(const port of ports)for(const name of port.channels)if(!filter||name===filter)
+      queueMicrotask(()=>port.onmessage?.({data:{type:'data',name,data:data(name)}}));
+  };
+  deliver(count);
+  window.SharedWorker=class {
+    constructor(){
+      const port={channels:[],
+        start(){queueMicrotask(()=>port.onmessage?.({data:{type:'ready'}}));},
+        postMessage({channels=[]}){
+          const added=channels.filter(x=>!port.channels.includes(x));
+          port.channels=channels;
+          for(const name of added)notify(name);
+        },
+        close(){}
+      };
+      this.port=port;
+      ports.push(port);
+    }
+  };
+  localStorage.setItem('robot-push-ui',JSON.stringify({enabled:autoplay,seconds:5,sound:false}));
+  if(auth)localStorage.setItem('radar-settings-token','synthetic');
+  const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
+  window.fetch=async input=>{
+    const api=new URL(typeof input==='string'?input:input.url,location.href).pathname.split('/').at(-1);
+    if(bad[api])return json({},bad[api]);
+    if(api==='bot-filters')return json({filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}});
+    if(api==='message-decisions'){
+      const decisions={};
+      await Promise.all(rows.map(async m=>{
+        const raw=new TextEncoder().encode(JSON.stringify([m.id,m.title,m.body,m.sentAt]));
+        const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
+        decisions[m.id]={action:'allow',fingerprint:Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')};
+      }));
+      return json({revision:1,desktopEnabled:true,decisions});
+    }
+    if(api==='card-decisions')return json({revision:1,cardsEnabled:true,
+      decisions:Object.fromEntries(Array.from({length:allowedCards},(_,i)=>['p'+i,'allow']))});
+    if(api==='pinned-history')return json({messages:Array.from({length:5},(_,i)=>({
+      id:'pin'+i,title:'强信号聚集｜EXAMPLE｜3组',sentAt:new Date(start+i*1000).toISOString(),
+      body:'R1｜FF｜买 ASTER 永续 → 卖 OKX 永续\n净均 +0.32% · ACTIVE 1s\nR0｜FF｜买 BITGET 永续 → 卖 OKX 永续\n净均 +0.17% · ACTIVE 1s\nR0｜FF｜买 BINANCE 永续 → 卖 OKX 永续\n净均 +0.25% · ACTIVE 1s'
+    })),currentId:'pin4'});
+    if(api==='card-oi')return json({oi:{}});
+    if(api==='feed.json'||api==='basispulse.json')return json(data(api.split('.')[0]));
+    return json({},404);
+  };
+}
+
+async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,count=30}){
+  const browser=await playwright[engine].launch({headless:true});
+  t.after(()=>browser.close());
+  const mobile=width<1000;
+  const context=await browser.newContext({viewport:{width,height},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'});
+  const page=await context.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const start=new Date('2026-12-15T11:00:00Z');
+  await page.clock.install({time:start});
+  await page.clock.pauseAt(new Date(+start+60000));
+  await context.addInitScript(synthetic,{autoplay,auth,count});
+  await context.route('**/*',staticAsset);
+  await page.goto('https://reader.test/radar/'+entry+'/');
+  const step=async ms=>{await page.clock.runFor(ms);await page.evaluate(()=>Promise.resolve());};
+  await page.locator('.bp-board').waitFor({state:'attached',timeout:10000});
+  assert.deepEqual(errors,[]);
+  await step(160);
+  await page.locator('#feed > article').nth(count-1).waitFor({state:'attached',timeout:10000});
+  await page.locator('.bp-board > .bp-card').nth(17).waitFor({state:'attached',timeout:10000});
+  await step(170);
+  const read=()=>page.evaluate(()=>{
+    const $=s=>document.querySelector(s),b=$('#board'),f=$('#feed'),pane=$('#basis-pane');
+    const box=b.getBoundingClientRect(),data=b.dataset;
+    const rows=[...f.querySelectorAll('article')],cards=[...document.querySelectorAll('.bp-board > .bp-card')];
+    const first=rows.find(el=>el.getBoundingClientRect().bottom>box.top+1);
+    const card=cards.find(el=>el.getBoundingClientRect().bottom>Math.max(0,pane.getBoundingClientRect().top));
+    const columns=cards.filter(c=>Math.abs(c.getBoundingClientRect().top-cards[0].getBoundingClientRect().top)<1).length;
+    return {count:rows.length,pins:$('#pinned').children.length,cards:cards.length,columns,
+      first:first?.dataset.id,offset:first?.getBoundingClientRect().top-box.top,
+      card:card?.dataset.id,cardOffset:card?.getBoundingClientRect().top,
+      top:b.scrollTop,cardY:pane.scrollTop,pageY:scrollY,active:$('.bp-count').textContent,
+      now:data.readerCurrent,pending:+data.pendingCount,paused:data.paused==='true',latest:$('#new-messages').disabled,
+      remaining:+(data.idleUntil||data.deadline)-Date.now()};
+  });
+  return {page,step,read,errors};
+}
+
+function compare(a,b,{exact=true}={}){
+  assert.equal(b.first,a.first);
+  assert.ok(Math.abs(b.offset-a.offset)<=1,JSON.stringify([a,b]));
+  assert.equal(b.card,a.card);
+  assert.ok(Math.abs(b.cardOffset-a.cardOffset)<=1,JSON.stringify([a,b]));
+  if(exact)for(const key of ['top','cardY','pageY'])assert.ok(Math.abs(b[key]-a[key])<=1,key+' '+JSON.stringify([a,b]));
+}
+
+async function move(page,step,mobile){
+  await page.evaluate(mobile=>{
+    const b=document.querySelector('#board'),pane=document.querySelector('#basis-pane');
+    window.touch=type=>b.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),{
+      touches:type==='touchend'?[]:[{clientY:420}]}));
+    if(mobile){
+      touch('touchstart');
+      b.scrollTop=405;
+      b.dispatchEvent(new Event('scroll'));
+      touch('touchend');
+    }else b.dispatchEvent(new WheelEvent('wheel',{deltaY:-490,cancelable:true,bubbles:true}));
+    if(pane.scrollHeight>pane.clientHeight+2&&getComputedStyle(pane).overflowY==='auto')pane.scrollTop=600;
+    else window.scrollTo({top:pane.offsetTop+520,behavior:'instant'});
+  },mobile);
+  await step(420);
+}
+
+const options={skip:!playwright&&'Playwright unavailable'};
+for(const [engine,width,height,entry] of [
+  ['chromium',1512,835,'robot-push'],['chromium',393,852,'robot-push'],
+  ['webkit',382,812,'push-test'],['chromium',320,690,'push-test']
+])test('BOT interrupted checks, touch, rolling and recovery '+[engine,width,entry].join(' '),options,async t=>{
+  const {page,step,read,errors}=await launch(t,{engine,width,height,entry});
+  await move(page,step,width<1000);
+  const before=await read();
+  assert.equal(before.count,30);assert.equal(before.pins,5);assert.equal(before.cards,18);
+  assert.ok(before.top>0 && (before.pageY>0||before.cardY>0) && before.first && before.card);
+  await page.evaluate(()=>{
+    window.savedRow=document.querySelector('#feed > [data-id="m12"]');
+    window.savedCard=document.querySelector('.bp-board > .bp-card');
+    window.bad={'message-decisions':503,'card-decisions':503};
+    dispatchEvent(new Event('focus'));
+  });
+  await step(950);
+  const short=await read();
+  assert.equal(short.count,30);assert.equal(short.cards,18);
+  compare(before,short);
+  assert.equal(await page.evaluate(()=>savedRow.isConnected&&savedCard.isConnected),true);
+  // New rows lack a fingerprint or pair decision. Do not let the prior
+  // proof admit them, even if their surrounding snapshot is familiar.
+  await page.evaluate(n=>{window.totalCards=n;notify('basispulse');deliver(31);},18+before.columns);
+  await step(160);
+  const pending=await read();
+  compare(before,pending,{exact:false});
+  assert.equal(pending.cards,18);assert.equal(pending.count,29);
+  assert.equal(await page.locator('#feed > [data-id="m31"]').count(),0);
+  await step(9400);
+  const lost=await read();
+  assert.equal(lost.pins,5);assert.equal(lost.count,0);assert.equal(lost.cards,0);
+  assert.equal(lost.active,'— ACTIVE');
+  const notice=await page.locator('.bp-empty').boundingBox();
+  assert.ok(notice&&notice.y>=0&&notice.y+notice.height<=height,JSON.stringify(notice));
+  assert.equal(await page.evaluate(()=>savedRow.isConnected||savedCard.isConnected),false);
+  assert.equal(lost.top,pending.top);
+  await page.evaluate(()=>{window.bad={};window.allowedCards=totalCards;});
+  await step(3300);
+  await page.locator('#feed > [data-id="m31"]').waitFor({state:'attached'});
+  await step(180);
+  const recovered=await read();
+  assert.equal(await page.locator('.bp-empty').evaluate(el=>el.hidden&&!el.style.top),true);
+  assert.equal(recovered.count,30);assert.equal(recovered.cards,18+before.columns);assert.equal(recovered.pins,5);
+  // A pending-count label may wrap, so compare the scroll offsets of the
+  // same toolbar layout. The actual reading point is fixed in both states.
+  compare({...before,top:pending.top},recovered);
+  // Re-sort with a new asset at the front. Existing articles, controls and
+  // the original reading point should survive the ten-second quote refresh.
+  await page.evaluate(()=>{
+    window.savedCard=document.querySelector('.bp-board > [data-id="c3"]');
+    window.savedRow=document.querySelector('#feed > [data-id="m12"]');
+    notify('basispulse');
+  });
+  await step(1800);
+  const sorted=await read();
+  compare(recovered,sorted,{exact:false});
+  assert.equal(await page.locator('.bp-board > .bp-card').first().getAttribute('data-id'),'c18');
+  if(width<1000)await page.evaluate(()=>touch('touchstart'));
+  for(const n of [32,33,35]){
+    await page.evaluate(n=>deliver(n),n);
+    await step(100);
+    const moving=await read();
+    compare(sorted,moving,{exact:false});
+  }
+  if(width<1000)await page.evaluate(()=>touch('touchend'));
+  await step(500);
+  await page.evaluate(()=>dispatchEvent(new Event('focus')));
+  await step(1200);
+  await page.locator('#feed > [data-id="m35"]').waitFor({state:'attached'});
+  await step(3400);
+  assert.equal(await page.evaluate(()=>savedCard.isConnected&&savedRow.isConnected),true);
+  compare(sorted,await read(),{exact:false});
+  assert.equal(await page.locator('#feed > article').count(),30);
+  if(before.columns>1){
+    // One inserted card can change the column. Track its original neighbour
+    // by ID, not the first column of the new row.
+    const anchor=await read();
+    await page.evaluate(()=>{
+      window.allowedCards=++window.totalCards;
+      notify('basispulse');dispatchEvent(new Event('focus'));
+    });
+    await step(10000);
+    const after=await page.locator('.bp-board > [data-id="'+anchor.card+'"]').evaluate(n=>n.getBoundingClientRect().top);
+    assert.ok(Math.abs(anchor.cardOffset-after)<=1);
+    assert.equal((await read()).cards,19+before.columns);
+  }
+  await step(300);
+  await page.evaluate(()=>{
+    window.bad={'message-decisions':401,'card-decisions':403};
+    dispatchEvent(new Event('focus'));
+  });
+  await step(450);
+  const denied=await read();
+  assert.equal(denied.count,0);assert.equal(denied.cards,0);
+  assert.deepEqual(errors,[]);
+});
+
+test('unchanged entry, two at a time every 5s, 10s idle restart and latest on return',options,async t=>{
+  const {page,step,read,errors}=await launch(t,{engine:'chromium',width:1512,height:835,
+    entry:'robot-push',autoplay:true,auth:false,count:22});
+  const first=await read();
+  assert.equal(first.now,'m22');assert.equal(first.latest,true);
+  await page.evaluate(()=>deliver(27));
+  await step(100);
+  assert.equal((await read()).pending,5);
+  for(const [id,pending] of [['m23',3],['m25',1],['m27',0]]){
+    const a=await read();
+    await step(a.remaining-25);
+    assert.equal((await read()).now,a.now);
+    await step(50);
+    const b=await read();
+    assert.equal(b.now,id);assert.equal(b.pending,pending);
+    assert.equal(b.remaining,4975);
+  }
+  const wheel=()=>page.evaluate(()=>document.querySelector('#board').dispatchEvent(
+    new WheelEvent('wheel',{deltaY:-230,cancelable:true,bubbles:true})));
+  await wheel();await step(4400);await wheel();
+  const idle=await read();
+  assert.equal(idle.remaining,10000);
+  await step(9975);
+  const waiting=await read();
+  assert.equal(waiting.paused,true);assert.equal(waiting.top,idle.top);
+  await step(50);
+  const resumed=await read();
+  assert.equal(resumed.paused,false);assert.equal(resumed.pending,idle.pending-2);
+  for(const hidden of [true,false]){
+    await page.evaluate(value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    await step(350);
+  }
+  assert.equal((await read()).latest,true);
+  assert.deepEqual(errors,[]);
+});
+
+test('independent failures and an intervening gesture never pull the reader back',options,async t=>{
+  const {page,step,read,errors}=await launch(t,{engine:'chromium',width:393,height:852,entry:'robot-push'});
+  await move(page,step,true);
+  const base=await read();
+  await page.evaluate(()=>{
+    window.bad={'card-decisions':503};
+    dispatchEvent(new Event('focus'));
+  });
+  await step(10800);
+  let s=await read();
+  assert.equal(s.count,30);assert.equal(s.cards,0);
+  assert.equal(s.first,base.first);assert.equal(s.pageY,base.pageY);
+  await page.evaluate(()=>{
+    const pane=document.querySelector('#basis-pane');
+    pane.dispatchEvent(Object.assign(new Event('touchstart',{bubbles:true}),{touches:[{clientY:320}]}));
+    scrollBy(0,220);
+    pane.dispatchEvent(Object.assign(new Event('touchend',{bubbles:true}),{touches:[]}));
+    window.bad={'message-decisions':502};
+  });
+  await step(3900);
+  s=await read();
+  assert.equal(s.cards,18);assert.equal(s.count,30);
+  assert.ok(Math.abs(s.pageY-base.pageY-220)<=1);
+  await step(7000);
+  const gap=await read();
+  assert.equal(gap.count,0);assert.equal(gap.cards,18);
+  assert.equal(gap.card,s.card);assert.equal(gap.cardOffset,s.cardOffset);
+  await page.evaluate(()=>{window.bad={};});
+  await step(3400);
+  await page.locator('#feed > article').nth(29).waitFor({state:'attached'});
+  await step(125);
+  const back=await read();
+  compare(s,back);
+  assert.deepEqual(errors,[]);
+});

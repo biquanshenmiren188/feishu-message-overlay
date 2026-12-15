@@ -2,7 +2,7 @@
  * Passive observation only: never cancel a gesture or move the user's scroll offset.
  */
 export function createScrollGate(target, {quietMs=240, later=setTimeout, cancel=clearTimeout}={}) {
-  const phone=target.matchMedia('(max-width:900px)'), pending=new Map();
+  const phone=target.matchMedia(touchLayout), pending=new Map();
   let touching=false, settling=false, timer=null, inputRevision=0, inputScroller=target.document;
   const documentScroller=node=>node===target||node===target.document||node===target.document.scrollingElement||node===target.document.documentElement||node===target.document.body;
   function scrollerFor(node){
@@ -55,6 +55,7 @@ export function createScrollGate(target, {quietMs=240, later=setTimeout, cancel=
     }
   };
 }
+const touchLayout='(max-width:900px), (max-width:1199px) and (pointer:coarse) and (hover:none)';
 export const mobileScrollGate=typeof window==='undefined'?{defer:()=>false,active:false,inputRevision:0}:createScrollGate(window);
 
 const placeholderKeys=new WeakMap(),transactions=new WeakSet(),emptyHolds=new WeakMap();
@@ -81,18 +82,51 @@ function reserveHeight(board,target){
   if(!board.style)return null;
   const value=board.style.getPropertyValue('min-height'),priority=board.style.getPropertyPriority('min-height'),style=target.getComputedStyle?.(board);
   const inset=style?.boxSizing==='border-box'?0:['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth'].reduce((n,k)=>n+(parseFloat(style?.[k])||0),0);
-  board.style.setProperty('min-height',Math.max(0,board.getBoundingClientRect().height-inset)+'px');
+  // offsetHeight is local CSS geometry even when the user zooms only the cards.
+  board.style.setProperty('min-height',Math.max(0,(board.offsetHeight||board.getBoundingClientRect().height)-inset)+'px');
   return ()=>{if(value)board.style.setProperty('min-height',value,priority);else board.style.removeProperty('min-height');};
 }
 function releaseHold(board){const hold=emptyHolds.get(board);if(hold){emptyHolds.delete(board);const {cancel,timer}=hold;cancel(timer);hold.cleanup();hold.release();}}
+function positionWaitingMessage(board,{pane,view},target){
+  // An empty list can be taller than the viewport while we wait for proof.
+  // Keep the existing status in view without inserting a row or a new overlay.
+  const hint=board.closest?.('#basis-pane')?.querySelector('.bp-empty');
+  if(!hint||hint.hidden)return ()=>{};
+  const original=hint.style.cssText;
+  const scroller=pane||target;
+  let shift=0;
+  function position(){
+    const bounds=board.getBoundingClientRect(),rect=hint.getBoundingClientRect();
+    const top=Math.max(0,view.top,bounds.top);
+    const bottom=Math.min(target.innerHeight,view.top+view.height,bounds.bottom);
+    if(bottom<=top)return;
+    shift+=Math.round((top+bottom-rect.height)/2-rect.top);
+    hint.style.position='relative';
+    hint.style.top=shift+'px';
+  }
+  position();
+  scroller.addEventListener('scroll',position,{passive:true});
+  return ()=>{scroller.removeEventListener('scroll',position);hint.style.cssText=original;};
+}
 function holdEmpty(board,snapshot,release,{target,later,cancel}){
   if(emptyHolds.has(board)||!release)return;
-  const discard=()=>releaseHold(board),types=['touchstart','pointerdown','wheel','keydown'];
+  const restoreHint=snapshot.waiting?positionWaitingMessage(board,snapshot,target):()=>{};
+  const types=['touchstart','pointerdown','wheel','keydown'];
+  const discard=event=>{
+    if(snapshot.pane&&types.includes(event?.type)&&!snapshot.pane.contains(event.target))return;
+    // A gesture cancels an old anchor. Collapsing a tall, empty document
+    // under the finger would itself fling the page back to the top.
+    if(snapshot.waiting&&types.includes(event?.type)){hold.candidates=[];return;}
+    releaseHold(board);
+  };
   for(const type of types)target.addEventListener(type,discard,{passive:true,capture:true});
   target.addEventListener('resize',discard);target.visualViewport?.addEventListener('resize',discard);
   target.document.addEventListener('visibilitychange',discard);
-  const hold={...snapshot,release,cancel,cleanup(){for(const type of types)target.removeEventListener(type,discard,true);target.removeEventListener('resize',discard);target.visualViewport?.removeEventListener('resize',discard);target.document.removeEventListener('visibilitychange',discard);}};
-  hold.timer=later(discard,CARD_LAYOUT_GRACE_MS);emptyHolds.set(board,hold);
+  const hold={...snapshot,release,cancel,cleanup(){restoreHint();for(const type of types)target.removeEventListener(type,discard,true);target.removeEventListener('resize',discard);target.visualViewport?.removeEventListener('resize',discard);target.document.removeEventListener('visibilitychange',discard);}};
+  // A named policy gap is ended by the next decision, input or viewport
+  // change. The short fallback still applies to unexplained empty boards.
+  hold.timer=snapshot.waiting?null:later(discard,CARD_LAYOUT_GRACE_MS);
+  emptyHolds.set(board,hold);
 }
 function visibleModal(document) {
   return [...document.querySelectorAll('dialog[open],[aria-modal="true"]')]
@@ -114,17 +148,26 @@ function independentScroller(board,target) {
  * Call around the complete reorder/replace/remove pass, not around each card.
  * Native scrolling is never intercepted. No delayed callback can fight a later gesture.
  */
-export function preserveCardViewport(board,mutate,{target=globalThis.window,gate=mobileScrollGate,later=setTimeout,cancel=clearTimeout}={}) {
+export function preserveCardViewport(board,mutate,{target=globalThis.window,gate=mobileScrollGate,later=setTimeout,cancel=clearTimeout,waiting,reset=false}={}) {
   if(board&&transactions.has(board))return mutate();
-  const document=target?.document,view=target&&viewport(target);
+  const document=target?.document;
+  // Desktop/list views scroll #basis-pane; a phone and touch Duo scroll the document.
+  const container=board?.closest?.('#basis-pane');
+  const pane=container&&/^(auto|scroll|overlay)$/.test(target?.getComputedStyle?.(container).overflowY)?container:null;
+  const measure=()=>pane?{top:pane.getBoundingClientRect().top,height:pane.clientHeight,scale:1}:viewport(target);
+  const view=target&&measure();
   let held=board&&emptyHolds.get(board);
-  if(held&&(held.revision!==gate.inputRevision||!view||held.view.top!==view.top||held.view.height!==view.height||held.view.scale!==view.scale)){releaseHold(board);held=null;}
-  if(!board||board.isConnected===false||!document||document.hidden||!target.matchMedia('(max-width:900px)').matches
-      ||gate.active||view.scale!==1||!Number.isFinite(view.height)||view.height<=0||target.scrollY<=0
-      ||visibleModal(document)||independentScroller(board,target)){if(held)releaseHold(board);return mutate();}
+  if(held?.waiting&&held.revision!==gate.inputRevision){
+    held.candidates=[];held.revision=gate.inputRevision;
+  }
+  if(held&&(reset||held.pane!==pane||held.revision!==gate.inputRevision||!view||held.view.top!==view.top||held.view.height!==view.height||held.view.scale!==view.scale)){releaseHold(board);held=null;}
+  if(held?.waiting&&gate.active&&!document.hidden)return mutate();
+  if(!board||reset||board.isConnected===false||!document||document.hidden||!pane&&!target.matchMedia(touchLayout).matches
+      ||gate.active||view.scale!==1||!Number.isFinite(view.height)||view.height<=0||(pane?pane.scrollTop:target.scrollY)<=0
+      ||visibleModal(document)||!pane&&independentScroller(board,target)){if(held)releaseHold(board);return mutate();}
   const boardRect=board.getBoundingClientRect();
   // A card merely peeking below the BOT pane does not make this a card-reading view.
-  if(boardRect.top>view.top+view.height/2||boardRect.bottom<=view.top)return mutate();
+  if(!pane&&boardRect.top>view.top+view.height/2||boardRect.bottom<=view.top)return mutate();
   const cards=[...board.querySelectorAll(cardSelector)].map(node=>({key:cardKey(node),rect:node.getBoundingClientRect()}));
   const occurrences=new Map();
   for(const {key} of cards)if(key)occurrences.set(key,(occurrences.get(key)||0)+1);
@@ -147,17 +190,17 @@ export function preserveCardViewport(board,mutate,{target=globalThis.window,gate
     transactions.delete(board);
     // Async mutation is deliberately unsupported: never restore after user input.
     if(!result?.then&&board.isConnected!==false&&!document.hidden&&gate.inputRevision===revision
-        &&target.matchMedia('(max-width:900px)').matches&&!visibleModal(document)){
-      const after=viewport(target);
+        &&(pane||target.matchMedia(touchLayout).matches)&&!visibleModal(document)){
+      const after=measure();
       if(after.top===view.top&&after.height===view.height&&after.scale===view.scale){
         const remaining=new Map(),nodes=[...board.querySelectorAll(cardSelector)];
         for(const node of nodes){
           const key=cardKey(node);if(key)remaining.set(key,remaining.has(key)?null:node);
         }
-        if(!nodes.length&&release){
-          // Rules can temporarily hide every card until their next response.
-          // Keep only geometry and keys for one bounded poll, never card content.
-          holdEmpty(board,{candidates,view,revision},release,{target,later,cancel});keepHeight=true;
+        if(!nodes.length&&release&&waiting!==false){
+          // Keep geometry and keys only. Message-only renders leave a card
+          // hold untouched until the card renderer supplies a decision.
+          holdEmpty(board,{candidates,view,revision,pane,waiting},release,{target,later,cancel});keepHeight=true;
         }else{
           if(held)releaseHold(board);else release?.();
         }
@@ -166,10 +209,14 @@ export function preserveCardViewport(board,mutate,{target=globalThis.window,gate
           const rect=node.getBoundingClientRect();if(rect.height<=0||rect.width<=0)continue;
           const difference=rect.top-candidate.rect.top;
           if(Number.isFinite(difference)&&Math.abs(difference)>.5){
-            const scroller=document.scrollingElement||document.documentElement;
+            const scroller=pane||document.scrollingElement||document.documentElement;
             const max=Math.max(0,scroller.scrollHeight-scroller.clientHeight);
-            const top=Math.max(0,Math.min(max,target.scrollY+difference));
-            if(Math.abs(top-target.scrollY)>.5)target.scrollTo({left:target.scrollX||0,top,behavior:'instant'});
+            const current=pane?pane.scrollTop:target.scrollY;
+            const top=Math.max(0,Math.min(max,current+difference));
+            if(Math.abs(top-current)>.5){
+              if(pane)pane.scrollTop=top;
+              else target.scrollTo({left:target.scrollX||0,top,behavior:'instant'});
+            }
           }
           break;
         }
