@@ -1,5 +1,7 @@
 # BOT 规则同步和阅读位置修复
 
+> 历史版本。22:04 发布的[断线恢复和提示音更新](BOT-RECOVERY-20261215.md)已调整 10 秒之后的展示策略，保留本次的阅读位置和自动翻页逻辑。
+
 2026-12-15 20:29:20（UTC+8）上线。功能提交 `c3e252b02c7a7d7b4d37a886d6aa0a1d3d5e660f`，对应 [PR #116](https://github.com/biquanshenmiren188/feishu-message-overlay/pull/116)。本记录随文档提交补充，线上脚本取自上述功能提交。
 
 ## 复现与处理
