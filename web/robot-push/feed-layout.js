@@ -145,29 +145,33 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
   // The independent pin history may reflow between two ordinary feed batches.
   // Keep the text at the same screen coordinate, including fractional zoom.
   // Waiting for the current render to finish also covers a pin and a feed
-  // layout pass in the same task. A newer feed or a gesture takes precedence.
+  // layout pass in the same task. A gesture or a retired row takes precedence.
   function resizePin(change) {
     const last=feed.lastElementChild, box=board.getBoundingClientRect();
     const revision=++pinRevision;
-    if(hold||!last||!last.dataset.id||box.bottom<=0||box.top>=innerHeight||
+    if(hold||!last||box.bottom<=0||box.top>=innerHeight||
         board.scrollHeight<=board.clientHeight+2||board.scrollTop<=1){
       pinScroll=null;
       return change();
     }
+    // The tail can change in the same batch as the pin. Anchor to a visible
+    // surviving row instead, skipping placeholders for rows already retired.
+    const kept=[...feed.children].find(node=>node.dataset.id&&node.getBoundingClientRect().bottom>box.top+1);
+    if(!kept){pinScroll=null;return change();}
     const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;
-    const before=last.getBoundingClientRect().bottom+
+    const before=kept.getBoundingClientRect().top+
       (pinScroll===board.scrollTop?pinRemainder:0);
     change();
     queueMicrotask(()=>{
-      if(hold||revision!==pinRevision||feed.lastElementChild!==last||!last.isConnected)return;
-      const diff=last.getBoundingClientRect().bottom-before;
+      if(hold||revision!==pinRevision||kept.parentNode!==feed)return;
+      const diff=kept.getBoundingClientRect().top-before;
       if(Math.abs(diff)<.5){
         pinScroll=board.scrollTop;
         pinRemainder=-diff;
         return;
       }
       guardScroll();
-      if(atEnd){
+      if(atEnd&&feed.lastElementChild===last){
         // fitCards aligns whole rows at the bottom. Keep that same bottom
         // inset across a pin-only resize without pushing the last row away.
         const available=board.scrollHeight-board.clientHeight-board.scrollTop;
@@ -177,7 +181,7 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
       }else board.scrollTop+=diff;
       reference=null;
       pinScroll=board.scrollTop;
-      const rounding=before-last.getBoundingClientRect().bottom;
+      const rounding=before-kept.getBoundingClientRect().top;
       pinRemainder=Math.abs(rounding)<1.2?rounding:0;
     });
   }

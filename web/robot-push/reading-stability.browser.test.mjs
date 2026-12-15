@@ -41,7 +41,7 @@ function synthetic({autoplay,auth,count,cold}){
   };
   function data(name){
     const time=new Date().toISOString();
-    if(name==='feed')return {messages:rows.slice(-30),sourceConnected:true,updatedAt:time,pinned:null};
+    if(name==='feed')return {messages:rows.slice(-30),sourceConnected:true,updatedAt:time,pinned:window.livePin||null};
     const active=Array.from({length:totalCards},(_,i)=>({
       id:'c'+i,strategy:'FF',pair:'p'+i,asset:i>=18?'AAA'+i:'ASSET'+String(i).padStart(2,'0'),
       enteredAt:new Date(start).toISOString(),updatedAt:time,validUntil:new Date(Date.now()+120000).toISOString(),
@@ -80,7 +80,7 @@ function synthetic({autoplay,auth,count,cold}){
     if(api==='bot-filters')return json({filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}});
     if(api==='message-decisions'){
       const decisions={};
-      await Promise.all(rows.map(async m=>{
+      await Promise.all(rows.concat(window.livePin?[window.livePin]:[]).map(async m=>{
         const raw=new TextEncoder().encode(JSON.stringify([m.id,m.title,m.body,m.sentAt]));
         const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
         decisions[m.id]={action:'allow',fingerprint:Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')};
@@ -250,6 +250,22 @@ for(const [engine,width,entry] of [
   await page.evaluate(()=>{window.pick=null;scrollTo(0,0);});
   await step(350);
   await verify(false);
+  // The feed may also retire an ordinary message and append a new one
+  // at the exact moment a different-sized current pin is accepted.
+  const anchor=await sample();
+  for(const [count,lines] of [[31,5],[32,2],[33,4],[34,3]]){
+    await page.evaluate(({count,lines})=>{
+      window.livePin={...rows[0],groupId:'2'.repeat(64),id:'livepin'+count,
+        sentAt:new Date(Date.now()).toISOString(),title:'强信号聚集｜EXAMPLE｜'+lines+'组',
+        body:Array.from({length:lines},(_,i)=>'R1｜FF｜买 ASTER 永续 → 卖 OKX 永续\n净均 +0.32% · ACTIVE '+i+'s').join('\n')};
+      deliver(count);
+    },{count,lines});
+    await step(3280);
+    const current=await sample();
+    assert.equal((await read()).count,30);
+    assert.equal(await page.locator('#pinned > :last-child').getAttribute('data-id'),'livepin'+count);
+    assert.ok(Math.abs(anchor.position-current.position)<=1.2,JSON.stringify({anchor,current}));
+  }
   assert.deepEqual(errors,[]);
 });
 
