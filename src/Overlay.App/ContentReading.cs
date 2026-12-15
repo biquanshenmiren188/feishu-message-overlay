@@ -9,6 +9,19 @@ public partial class MainWindow
     private string? alignAfterLayout;
     private bool alignLatestAfterLayout;
     private (string id,double y)? retainedReadingAnchor;
+    private void RetainVisibleRow(IEnumerable<string> surviving)
+    {
+        if(retainedReadingAnchor.HasValue||alignLatestAfterLayout||MessageScroll.VerticalOffset<1)return;
+        var keep=surviving.ToHashSet(StringComparer.Ordinal);
+        foreach(var row in displayed)
+        {
+            if(!keep.Contains(row.Id)||MessageList.ItemContainerGenerator.ContainerFromItem(row) is not FrameworkElement el)continue;
+            var y=el.TranslatePoint(new Point(),MessageScroll).Y;
+            if(y+el.ActualHeight<=1||y>=MessageScroll.ViewportHeight)continue;
+            retainedReadingAnchor=(row.Id,el.TranslatePoint(new Point(),Root).Y);
+            break;
+        }
+    }
     // Coalesce data, width and font changes into one layout pass. No idle polling.
     private void RequestContentLayout(string? align=null)
     {
@@ -46,7 +59,7 @@ public partial class MainWindow
                     if(item is not null && MessageList.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement el)
                     {
                         synchronizingScroll=true;
-                        var offset=MessageScroll.VerticalOffset+el.TranslatePoint(new Point(),MessageScroll).Y-anchor.y;
+                        var offset=MessageScroll.VerticalOffset+el.TranslatePoint(new Point(),Root).Y-anchor.y;
                         MessageScroll.ScrollToVerticalOffset(Math.Clamp(offset,0,MessageScroll.ScrollableHeight));UpdateLayout();
                     }
                 }

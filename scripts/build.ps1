@@ -62,7 +62,7 @@ foreach($contract in @('cloud-source','cloud-window','bottom-alignment')){
 $summaryReport=Join-Path $root 'artifacts/verification/compact-summary'
 $summary=Start-Process -FilePath (Join-Path $root (Join-Path $OutputDirectory 'FeishuMessageOverlay.exe')) -ArgumentList @('--compact-summary-contract',('"'+$summaryReport+'"')) -WindowStyle Hidden -PassThru -Wait
 if($summary.ExitCode -ne 0 -or !(Get-Content -LiteralPath (Join-Path $summaryReport 'desktop-summary-contract.json') -Raw | ConvertFrom-Json).passed){throw 'Compact summary contract failed'}
-foreach($contract in @('coin-rules','push-code')){
+foreach($contract in @('coin-rules','push-code','bot-sync')){
  $folder=Join-Path $root ('artifacts/verification/'+$contract+'-'+[guid]::NewGuid().ToString('N'))
  $check=Start-Process -FilePath (Join-Path $root (Join-Path $OutputDirectory 'FeishuMessageOverlay.exe')) -ArgumentList @("--$contract-contract",('"'+$folder+'"')) -WindowStyle Hidden -PassThru -Wait
  $report=Join-Path $folder "$contract-contract.json"

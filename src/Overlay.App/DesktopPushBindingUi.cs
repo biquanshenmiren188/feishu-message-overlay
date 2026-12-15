@@ -49,11 +49,22 @@ public partial class MainWindow
     }
     private async Task<JsonElement> SendScopedCoinRulesAsync(string code,object request)
     {
-        if(pushBinding?.Code!=code||source is not CloudMessageSource {CanManage:true})throw new InvalidOperationException("推送码已切换或规则连接中断，请重新打开管理窗口。");
-        using var response=await PublicWebPublisher.SendControlAsync("/radar/api/robot-push/control",new{action="coin-rules",pushCode=code,request});
-        if(pushBinding.Code!=code)throw new InvalidOperationException("推送码已切换，请重新打开管理窗口。");
+        if(pushBinding?.Code!=code||source is not CloudMessageSource cloud||shownCloud is null||cloud.StatusOf(shownCloud)==CloudPhase.Waiting)
+            throw new InvalidOperationException("推送码已切换或规则连接中断，请重新打开管理窗口。");
+        async Task<JsonDocument> SendAsync()
+        {
+            try{return await PublicWebPublisher.SendControlAsync("/radar/api/robot-push/control",new{action="coin-rules",pushCode=code,request});}
+            catch(System.Net.Http.HttpRequestException error) when(error.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            {
+                if(pushBinding?.Code==code&&source==cloud)cloud.InvalidateRules();
+                throw;
+            }
+        }
+        using var response=await SendAsync();
+        if(pushBinding.Code!=code||source!=cloud)throw new InvalidOperationException("推送码已切换，请重新打开管理窗口。");
         var root=response.RootElement;
         if(!root.TryGetProperty("ok",out var ok)||!ok.GetBoolean())throw new InvalidOperationException(root.TryGetProperty("error",out var error)?error.GetString():"规则服务暂不可用");
+        if(JsonSerializer.SerializeToElement(request).GetProperty("op").GetString()!="state")cloud.InvalidateRules();
         return root.GetProperty("data").Clone();
     }
 }

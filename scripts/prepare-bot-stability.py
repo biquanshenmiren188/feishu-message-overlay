@@ -32,6 +32,10 @@ EXTRA_IMPORTS = {
     "pin-history.js": "pin-history-ss-08ad0b5bc00a329a.js",
     "bot-audio.js": "bot-audio-ss-15d6627515f23677.js",
 }
+PIN_RUNTIMES = {
+    "bot": "f37a898ebade5359c40b20c08e09c829bbeb3a4f68a8bc5d976de9242573f094",
+    "pwa": "43fa22264084472cf16d49e959fffdec31516fc9cb0d4d7d55dc95f50ccfa4b3",
+}
 RECOVERY_RUNTIMES = {
     "bot": "66439189a64ebd96757bb416850ea9a33cdb83d474b335aaa0a42b2e7d0791cb",
     "pwa": "c4b840367502c2e97d35d840cf794f3f82248dcb6d1656fd2791bd428b2c51a9",
@@ -163,7 +167,10 @@ def build(inputs, output):
         if html.count(old.encode()) != (2 if kind == "bot" else 1):
             raise ValueError("Unreviewed runtime " + old)
         recovery = sha(runtime) == RECOVERY_RUNTIMES[kind]
-        if recovery:
+        pinned = sha(runtime) == PIN_RUNTIMES[kind]
+        if pinned:
+            new = replace(runtime.decode(), [(PUBLIC+"feed-layout-stable-c5d3db118f5b27f7.js", urls["feed-layout.js"])])
+        elif recovery:
             new = replace(runtime.decode(), [(PUBLIC + filename, urls[key])
                                              for key, filename in RECOVERY_IMPORTS.items()])
         elif sha(runtime) == STABLE_RUNTIMES[kind]:
@@ -173,13 +180,19 @@ def build(inputs, output):
             new = patch_runtime(kind, runtime.decode(), urls)
         else:
             raise ValueError("Unreviewed runtime " + old)
-        if not recovery:
+        if not (recovery or pinned):
             declaration, policy = (("function ze(zoneChanged=false){", "bt") if kind == "bot" else
                                    ("function Nt(zoneChanged=false){", "__cardPolicy"))
             new = replace(new, [(PUBLIC+filename, urls[key]) for key, filename in EXTRA_IMPORTS.items()] +
                           [(declaration, declaration+"if("+policy+".showSnapshot(zoneChanged))return;")])
         pin = 'SSZonePinHistory({element:Q,' if kind == 'bot' else 'createPinHistory({element:H,'
-        new = replace(new, [(pin, pin+'resizePin:botLayout.resizePin,')])
+        if not pinned:
+            new = replace(new, [(pin, pin+'resizePin:botLayout.resizePin,')])
+        layout, refresh = (('setupBotLayout(f,P,F,$("empty"),te)', 'fe(),le()') if kind == 'bot'
+                           else ('setupBotLayout(o,Y,d,y("empty"),G)', 'oe(),ge()'))
+        resize = ('Ze="",xe(!0),' if kind == 'bot' else 'ct="",qe(!0),')
+        new = replace(new, [(layout, layout[:-1]+',()=>{'+refresh+'})'),
+                            (resize+refresh+'}))}', resize+'botLayout.afterResize(),'+refresh+'}))}')])
         url = asset("bot-entry-runtime", new.encode(), old.rsplit('/',1)[0]+'/')
         page = html.replace(old.encode(), url.encode())
         dest = output / "radar" / rel

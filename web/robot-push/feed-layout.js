@@ -1,12 +1,13 @@
 // The feed can lose rows *before* its normal render (policy revocation and
 // history trimming). Capture geometry first. Never keep DOM or private text
 // alive across a revocation, even while a finger or a details dialog is active.
-export function createFeedLayout(board, feed, reader, empty, guardScroll) {
+export function createFeedLayout(board, feed, reader, empty, guardScroll, refreshPosition) {
   const stamps = new WeakMap();
   let anchor = null, hold = null, releaseSpace = null, reference = null;
   let pinRevision=0, pinRemainder=0, pinScroll=null;
   const gaps = new Set();
   const signature = row => JSON.stringify(row);
+  const widthAnchor=trackTouchLayout(board,feed,reader,guardScroll,refreshPosition);
 
   function capture() {
     const top = board.getBoundingClientRect().top;
@@ -65,6 +66,7 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
   function stage(messages, {zoneChanged, resetPosition, waiting}) {
     const reset = resetPosition || zoneChanged;
     if (reset) {
+      widthAnchor.reset();
       cancelRestore();
       releaseHold(false);
       releaseSpace?.();
@@ -186,5 +188,96 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
     });
   }
 
-  return {stage, draw, restore, cancelRestore, resizePin, get holding(){return !!hold;}};
+  return {stage, draw, restore, cancelRestore, resizePin, afterResize:widthAnchor.commit, get holding(){return !!hold;}};
+}
+
+// A folding screen can change the number of lines in every row before the
+// first resize event arrives. Save IDs and coordinates at rest, never content.
+// Height-only browser chrome, desktop resizing and pinch zoom are independent.
+function trackTouchLayout(board,feed,reader,guardScroll,refreshPosition) {
+  const touch=matchMedia('(max-width:1199px) and (pointer:coarse) and (hover:none)');
+  const usable=()=>touch.matches&&!document.hidden&&(window.visualViewport?.scale??1)===1&&
+    !document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
+  let width=innerWidth, point=null, sample=0, frame=0, dragging=false, cardsLast=false;
+  // A new observation can replace the short-lived ID of the same pair.
+  const cardKey=node=>node.dataset.pair?'pair:'+node.dataset.pair:node.dataset.id?'id:'+node.dataset.id:null;
+  function remember(){
+    sample=0;
+    if(frame||innerWidth!==width||dragging)return;
+    point=null;
+    if(!usable())return;
+    const b=board.getBoundingClientRect();
+    const rows=[...feed.children], edge=Math.min(b.bottom-1,Math.max(0,b.top));
+    const first=rows.find(n=>n.dataset.id&&n.getBoundingClientRect().top>=edge-1&&n.getBoundingClientRect().top<b.bottom)
+      ??rows.find(n=>n.dataset.id&&n.getBoundingClientRect().bottom>b.top+1);
+    const tail=reader.pendingCount===0&&board.scrollHeight-board.scrollTop-board.clientHeight<=2;
+    point={id:first?.dataset.id, offset:(first?.getBoundingClientRect().top??b.top)-b.top,tail,
+      latest:feed.lastElementChild?.dataset.id, boardTop:b.top, page:scrollY>1&&b.bottom>0&&b.top<innerHeight};
+    // The feed and cards share one page on touch screens. Only one can
+    // determine the outer scroll coordinate when switching columns.
+    if(scrollY<=1||point.page&&!cardsLast)return;
+    const list=document.querySelector('#basis-pane .bp-board');
+    if(!list||list.getBoundingClientRect().top>innerHeight/2)return;
+    const card=[...list.children].find(n=>cardKey(n)&&n.getBoundingClientRect().bottom>1);
+    if(card){point.card=cardKey(card);point.cardTop=card.getBoundingClientRect().top;}
+  }
+  function schedule(){
+    if(!sample&&!frame&&touch.matches)sample=requestAnimationFrame(remember);
+  }
+  function reset(){
+    cancelAnimationFrame(frame);frame=0;point=null;width=innerWidth;schedule();
+  }
+  function restore(){
+    frame=0;
+    const saved=point;
+    if(!saved||!usable()||dragging||innerWidth!==width)return reset();
+    const row=saved.id&&[...feed.children].find(n=>n.dataset.id===saved.id);
+    if(row){
+      const atTail=saved.tail&&reader.pendingCount===0&&feed.lastElementChild.dataset.id===saved.latest;
+      const dy=row.getBoundingClientRect().top-board.getBoundingClientRect().top-saved.offset;
+      guardScroll();
+      board.scrollTop=atTail?board.scrollHeight:board.scrollTop+dy;
+      refreshPosition?.();
+    }
+    const target=saved.card?[...document.querySelectorAll('#basis-pane .bp-board > .bp-card')].find(n=>cardKey(n)===saved.card):
+      saved.page&&row?board:null;
+    if(target){
+      const box=target.getBoundingClientRect();
+      const top=Math.min(innerHeight-50,Math.max(50-box.height,saved.card?saved.cardTop:saved.boardTop));
+      const delta=box.top-top;
+      if(Math.abs(delta)>.5)window.scrollTo({top:scrollY+delta,left:scrollX,behavior:'instant'});
+    }
+    schedule();
+  }
+  function change(){
+    if(width===innerWidth)return;
+    width=innerWidth;
+    if(!point||dragging||!usable())return reset();
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(restore);});
+  }
+  // Commit in the frame that recalculated line wraps and feed height.
+  // The two-frame fallback covers orientation events without a feed resize.
+  function commit(){
+    if(!frame)return;
+    cancelAnimationFrame(frame);
+    restore();
+  }
+  const watch={passive:true,capture:true};
+  function interrupt(event){
+    if(!touch.matches&&!frame)return;
+    if(event.type==='touchstart')dragging=true;
+    cardsLast=!!event.target.closest?.('#basis-pane');
+    reset();
+  }
+  function finish(event){dragging=!!event.touches?.length;schedule();}
+  for(const type of ['pointerdown','touchstart','wheel','keydown'])window.addEventListener(type,interrupt,watch);
+  for(const type of ['touchend','touchcancel'])window.addEventListener(type,finish,watch);
+  for(const type of ['resize','orientationchange'])window.addEventListener(type,change);
+  window.addEventListener('scroll',schedule,watch);
+  document.addEventListener('close',schedule,true);
+  document.addEventListener('visibilitychange',reset);
+  const observer=new ResizeObserver(schedule);
+  observer.observe(feed);observer.observe(board);
+  return {reset,commit};
 }

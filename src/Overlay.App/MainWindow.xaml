@@ -42,6 +42,7 @@
   <StackPanel Grid.Column="1" Grid.Row="1" Margin="7,0,3,3" Orientation="Horizontal" AutomationProperties.Name="推送专区">
    <RadioButton x:Name="RegularZone" GroupName="PushZone" Style="{StaticResource PushZoneTab}" Content="常规推送" IsChecked="True" Checked="PushZoneChanged"/>
    <RadioButton x:Name="SpotZone" GroupName="PushZone" Style="{StaticResource PushZoneTab}" Content="SS 现货专区" Checked="PushZoneChanged"/>
+   <TextBlock x:Name="SnapshotLabel" FontSize="11" Foreground="#92400E" VerticalAlignment="Center" Margin="3,0,0,0" Visibility="Collapsed"/>
   </StackPanel>
   <Border x:Name="OpportunityArea" shell:WindowChrome.IsHitTestVisibleInChrome="True" Grid.Column="0" Grid.Row="0" Grid.RowSpan="4" Visibility="Collapsed" BorderThickness="0" Background="{x:Null}"/>
   <ScrollViewer x:Name="PinnedArea" Grid.Column="1" Grid.Row="2" Visibility="Collapsed" Margin="7,0,3,4" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel><ItemsControl x:Name="OlderPinnedCards" ItemTemplate="{Binding ItemTemplate,ElementName=MessageList}" FontFamily="{Binding FontFamily,ElementName=MessageList}" FontSize="{Binding FontSize,ElementName=MessageList}"/><ContentControl x:Name="PinnedCard" ContentTemplate="{Binding ItemTemplate,ElementName=MessageList}" FontFamily="{Binding FontFamily,ElementName=MessageList}" FontSize="{Binding FontSize,ElementName=MessageList}"/></StackPanel></ScrollViewer>
@@ -65,7 +66,10 @@
    <TextBlock Foreground="#111111" Text="连接与运行" FontWeight="SemiBold"/><WrapPanel Margin="0,8,0,0"><Button Content="连接飞书" Click="ConnectClick"/><Button Content="已有扫码应用" Click="LoadSavedClick"/><Button Content="扫码创建应用" Click="RegistrationClick"/></WrapPanel>
    <WrapPanel><Button Content="模拟演示" Click="DemoClick"/><Button Content="暂停" Click="PauseClick"/><Button Content="清空" Click="ClearClick"/></WrapPanel>
    <CheckBox x:Name="SettingsSound" IsChecked="{Binding IsChecked, ElementName=Sound, Mode=TwoWay}" Content="声音提醒（跟随系统音量）" Margin="0,8" Click="PreferenceChanged"/><WrapPanel><Button Content="导入本地音频" Click="ImportAudioClick"/><Button Content="默认提示音" Click="ResetAudioClick"/><Button Content="试听" Click="SoundClick"/></WrapPanel>
-   <TextBlock Foreground="#111111" x:Name="AudioLabel" Text="系统提示音" FontSize="12" TextTrimming="CharacterEllipsis"/>
+   <DockPanel LastChildFill="True">
+    <Button DockPanel.Dock="Right" Content="铃声设置" Click="ToneSettingsClick" ToolTip="分等级提示音、试听和音量"/>
+    <TextBlock Foreground="#111111" x:Name="AudioLabel" Text="系统提示音" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+   </DockPanel>
    <TextBlock Text="置顶群（顶部固定最新一条，下方连续显示消息）" TextWrapping="Wrap" Margin="0,8,0,4"/>
    <ComboBox x:Name="PinnedGroup" DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="PinnedGroupChanged"/>
    <TextBlock x:Name="PinnedStatus" FontSize="12" Foreground="#777777" TextWrapping="Wrap" Margin="0,4,0,8"/>

@@ -117,7 +117,7 @@ function synthetic({autoplay,auth,count,cold}){
   }
 }
 
-async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,count=30,cold=false}){
+async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,count=30,cold=false,folding=false}){
   const browser=await playwright[engine].launch({headless:true});
   t.after(()=>browser.close());
   const mobile=width<1000;
@@ -125,12 +125,19 @@ async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,coun
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   const start=new Date('2026-12-15T11:00:00Z');
-  await page.clock.install({time:start});
-  await page.clock.pauseAt(new Date(+start+60000));
+  if(folding)await context.addInitScript(()=>{window.gradeSamples=true;});
+  else{
+    await page.clock.install({time:start});
+    await page.clock.pauseAt(new Date(+start+60000));
+  }
   await context.addInitScript(synthetic,{autoplay,auth,count,cold});
   await context.route('**/*',staticAsset);
   await page.goto('https://reader.test/radar/'+entry+'/');
-  const step=async ms=>{await page.clock.runFor(ms);await page.evaluate(()=>Promise.resolve());};
+  const step=async ms=>{
+    if(folding)await new Promise(resolve=>setTimeout(resolve,ms));
+    else await page.clock.runFor(ms);
+    await page.evaluate(()=>Promise.resolve());
+  };
   await page.locator('.bp-board').waitFor({state:'attached',timeout:25000});
   assert.deepEqual(errors,[]);
   await step(160);
@@ -185,6 +192,102 @@ async function move(page,step,mobile){
 }
 
 const options={skip:!playwright&&'Playwright unavailable'};
+
+// Safari's outer display, inner display and two-window split. Resizing is
+// delivered on the browser's native compositor clock, including on WebKit.
+// https://webkit.org/blog/18486/webkit-features-for-safari-27-1/
+const duo=[[382,580],[669,867],[951,585],[385,571],[594,368],[382,580]];
+for(const [engine,entry] of [['chromium','robot-push'],['webkit','push-test'],['webkit','robot-push'],['chromium','push-test']])
+test('Duo rotation, folding, parallel windows and a short sound dialog '+engine+' '+entry,options,async t=>{
+  const {page,step,read,errors}=await launch(t,{engine,width:382,height:580,autoplay:true,entry,folding:true});
+  async function resize([width,height]){
+    await page.setViewportSize({width,height});
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))));
+    await step(110);
+  }
+  const click=async name=>page.getByRole('button',{name,exact:true}).evaluate(b=>b.click());
+  const y=selector=>page.locator(selector).evaluate(n=>n.getBoundingClientRect().top);
+  for(const dims of [...duo,[382,618],[669,902],[951,620],[385,609],[594,406],[382,580]]){
+    await resize(dims);
+    const info=await page.evaluate(()=>{
+      const b=document.querySelector('#board'), last=document.querySelector('#feed > article:last-child');
+      const cards=[...document.querySelectorAll('.bp-board > .bp-card')],pane=document.querySelector('#basis-pane');
+      const colors=new Set(cards.map(n=>getComputedStyle(n).borderTopColor));
+      const footer=[...cards[0].querySelectorAll('.bp-card-foot button,.bp-card-foot a')];
+      return {overflow:document.documentElement.scrollWidth-innerWidth,colors:colors.size,
+        last:last.getBoundingClientRect().bottom-b.getBoundingClientRect().bottom,
+        width:cards[0].scrollWidth-cards[0].clientWidth,scroll:pane.scrollHeight-pane.clientHeight,
+        side:pane.getBoundingClientRect().left>b.getBoundingClientRect().right,
+        min:Math.min(...footer.map(e=>e.getBoundingClientRect().height)),buttons:footer.length};
+    });
+    const where=JSON.stringify({dims,info});
+    assert.ok(info.overflow<=1&&info.width<=1&&info.last<=2&&info.scroll<=1,where);
+    assert.equal(info.side,dims[0]>=720,where);
+    assert.ok(info.buttons>=3&&info.min>=43,where);
+    assert.equal(info.colors,7,where);
+  }
+  await page.evaluate(()=>{
+    const b=document.querySelector('#board');
+    b.scrollIntoView();
+    const fire=type=>b.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),{touches:type==='touchend'?[]:[{clientY:420}]}));
+    fire('touchstart');b.scrollTop=502;b.dispatchEvent(new Event('scroll'));fire('touchend');
+  });
+  await step(500);
+  const anchor='#feed [data-id="m13"]',initial=await y(anchor);
+  const idle=()=>page.locator('#board').getAttribute('data-idle-until');
+  const deadline=await idle();
+  assert.ok((await read()).paused&&initial>=0&&initial<120);
+  for(const dims of duo){
+    await resize(dims);
+    const pos=await y(anchor);
+    assert.ok(Math.abs(pos-initial)<=5,JSON.stringify({dims,initial,pos}));
+    assert.equal(await idle(),deadline,'a resize must not restart the manual pause');
+  }
+  for(const list of [false,true]){
+    if(list)await click('列表');
+    const target='.bp-board > .bp-card[data-pair="p6"]';
+    await step(300);
+    await page.locator(target).evaluate(el=>el.scrollIntoView());
+    await step(350);
+    const start=await y(target);
+    // Refresh the tick ID between the saved position and the folding event.
+    await page.locator(target).evaluate(el=>{el.dataset.id+='-updated';});
+    for(const dims of duo){
+      const changing=await page.evaluate(([selector,width])=>{
+        if(innerWidth===width)return false;
+        window.firstFoldY=null;
+        window.addEventListener('resize',()=>requestAnimationFrame(()=>{
+          window.firstFoldY=document.querySelector(selector)?.getBoundingClientRect().top;
+        }),{once:true});
+        return true;
+      },[target,dims[0]]);
+      await resize(dims);
+      if(changing){
+        const first=await page.evaluate(()=>window.firstFoldY);
+        assert.ok(Number.isFinite(first)&&Math.abs(first-start)<=5,JSON.stringify({dims,list,first,start}));
+      }
+      const top=await y(target);
+      assert.ok(Math.abs(top-start)<=5,JSON.stringify({dims,list,top,start}));
+      assert.ok((await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth))<=1);
+    }
+  }
+  await page.evaluate(()=>scrollTo(0,0));
+  await click('铃声设置');await step(150);
+  const dialog=page.getByRole('dialog',{name:'铃声设置'});
+  await click('一键推荐');
+  for(const dims of duo){
+    await resize(dims);
+    const info=await dialog.evaluate(d=>{
+      const r=d.getBoundingClientRect();
+      return {fits:r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1&&d.scrollWidth<=d.clientWidth+1,
+        values:[...d.querySelectorAll('.rank-tones-row select')].map(n=>n.value)};
+    });
+    assert.ok(info.fits,JSON.stringify(dims));
+    assert.deepEqual(info.values,['tap','desk','drop','triple','steps','swap','long']);
+  }
+  await click('撤销推荐');await click('关闭');
+  assert.deepEqual(errors,[]);
+});
 for(const [engine,width,entry] of [
   ['chromium',1512,'robot-push'],['chromium',393,'push-test'],['webkit',393,'robot-push'],
   ['chromium',320,'robot-push']
