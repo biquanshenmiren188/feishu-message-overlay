@@ -1,15 +1,16 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Overlay.Core;
 
 namespace Overlay.App;
 
-internal sealed record DesktopUpdateState(bool Enabled=false,DateTimeOffset NextCheck=default,string? FailedTag=null,string Status="仅手动更新，请点击检查更新");
 internal sealed record DesktopUpdatePlan(string Install,string Package,string Tag,string Zip,string Hash,long Size,int OldPid,long OldStartTicks,string Receipt,bool Background,string StatePath);
 
-internal sealed class DesktopAutoUpdate : IDisposable
+internal sealed partial class DesktopAutoUpdate : IDisposable
 {
     internal static string CurrentVersion=>typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a=>a.Key=="UpdateVersion").Value!;
     private readonly MainWindow window;
@@ -21,7 +22,8 @@ internal sealed class DesktopAutoUpdate : IDisposable
     private DesktopRelease? available;
     private bool privateRelease;
     private bool busy;
-    internal bool Enabled=>false;
+    internal bool Enabled=>state.OptedIn;
+    internal bool CanToggle=>!stop.IsCancellationRequested&&(!busy||automaticCheck is not null&&Enabled);
     internal bool Busy=>busy;
     internal bool CanInstall=>!busy&&available is not null;
     internal event Action? Changed;
@@ -32,10 +34,15 @@ internal sealed class DesktopAutoUpdate : IDisposable
         this.window=window;
         this.transport=transport??new GitHubUpdateTransport();
         directory=updateDirectory??Path.Combine(LocalStorage.DirectoryPath,"updates");
-        try{state=File.Exists(StatePath)?JsonSerializer.Deserialize<DesktopUpdateState>(File.ReadAllText(StatePath))??new(false):new();}
-        catch{state=new(false,Status:"更新配置不可读，请手动检查");}
-        // Migrate legacy opt-in state. Startup never checks, downloads or installs.
-        state=state with{Enabled=false,NextCheck=default,Status="仅手动更新，请点击检查更新"};Save();
+        state=ReadState(StatePath);
+        // A legacy Enabled=true does not include the explicit consent marker.
+        if(!state.OptedIn)
+        {
+            var migrate=state.Enabled||state.PendingTag is not null;
+            state=state.Manual();
+            if(migrate)Save();
+        }
+        else state=state with{Status=state.PendingTag is null?"自动升级已开启":Ready(state.PendingTag)};
     }
     private void Save(){LocalStorage.AtomicWrite(StatePath,JsonSerializer.SerializeToUtf8Bytes(state));Changed?.Invoke();}
     internal async Task CheckAsync()
@@ -77,19 +84,31 @@ internal sealed class DesktopAutoUpdate : IDisposable
             if(!window.CanApplyDesktopUpdate){state=state with{Status="下载已完成，请关闭设置后再次点击安装"};Save();return;}
             if(!window.FlushForSessionEnding()){state=state with{Status="设置保存失败，请处理后再次点击安装"};Save();return;}
             var plan=prepared with{Background=!window.IsVisible};
-            var session=Path.GetDirectoryName(plan.Zip)!;var runner=Path.Combine(session,"runner");Directory.CreateDirectory(runner);
-            // Run the current trusted updater from outside the directory being replaced.
-            foreach(var file in Directory.EnumerateFiles(AppContext.BaseDirectory).Where(p=>Path.GetFileName(p)=="FeishuMessageOverlay.exe"||p.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)||p.EndsWith(".runtimeconfig.json")||p.EndsWith(".deps.json")))File.Copy(file,Path.Combine(runner,Path.GetFileName(file)),true);
-            var planPath=Path.Combine(session,"plan.json");LocalStorage.AtomicWrite(planPath,JsonSerializer.SerializeToUtf8Bytes(plan));
-            var start=new ProcessStartInfo(Path.Combine(runner,"FeishuMessageOverlay.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=runner};
-            start.ArgumentList.Add("--apply-desktop-update");start.ArgumentList.Add(planPath);
-            if(Process.Start(start) is null)throw new IOException("Updater did not start");
+            LaunchInstaller(plan);
             ProcessLifecycle.ExitReason="manual_update";await window.ExitAsync();
         }
         catch{state=state with{Status="下载、校验或安装失败，当前版本继续运行；可手动重试",FailedTag=available?.Tag};prepared=null;try{Save();}catch{}}
         finally{busy=false;Changed?.Invoke();}
     }
-    public void Dispose(){stop.Cancel();transport.Dispose();}
+    private static void LaunchInstaller(DesktopUpdatePlan plan)
+    {
+        var session=Path.GetDirectoryName(plan.Zip)!;var runner=Path.Combine(session,"runner");Directory.CreateDirectory(runner);
+        // Run the current trusted updater from outside the directory being replaced.
+        foreach(var file in Directory.EnumerateFiles(AppContext.BaseDirectory).Where(p=>Path.GetFileName(p)=="FeishuMessageOverlay.exe"||p.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)||p.EndsWith(".runtimeconfig.json")||p.EndsWith(".deps.json")))File.Copy(file,Path.Combine(runner,Path.GetFileName(file)),true);
+        var planPath=Path.Combine(session,"plan.json");LocalStorage.AtomicWrite(planPath,JsonSerializer.SerializeToUtf8Bytes(plan));
+        var start=new ProcessStartInfo(Path.Combine(runner,"FeishuMessageOverlay.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=runner};
+        start.ArgumentList.Add("--apply-desktop-update");start.ArgumentList.Add(planPath);
+        if(Process.Start(start) is null)throw new IOException("Updater did not start");
+    }
+
+    public void Dispose()
+    {
+        if(stop.IsCancellationRequested)return;
+        timer.Stop();
+        timer.Tick-=OnCheckDue;
+        stop.Cancel();
+        transport.Dispose();
+    }
 
     internal static async Task<int> RunInstallerAsync(string planPath)
     {
@@ -113,7 +132,16 @@ internal sealed class DesktopAutoUpdate : IDisposable
             catch(ArgumentException){} // The expected process has already exited.
             oldStopped=true;
             if(new FileInfo(plan.Zip).Length!=plan.Size||plan.Size>DesktopUpdates.MaximumDownload)throw new IOException("Invalid package size");
-            DesktopUpdates.VerifyHash(plan.Zip,plan.Hash);DesktopUpdates.VerifyDirectory(plan.Package,plan.Tag);
+            DesktopUpdates.VerifyHash(plan.Zip,plan.Hash);
+            // Re-bind the staged files to the checked ZIP after the old process has stopped.
+            using(var archive=ZipFile.OpenRead(plan.Zip))
+            {
+                var entry=archive.GetEntry("update-manifest.json")??throw new InvalidDataException("Missing archive manifest");
+                if(entry.Length>8*1024*1024)throw new InvalidDataException("Manifest too large");
+                using var original=entry.Open();
+                DesktopUpdates.VerifyHash(Path.Combine(plan.Package,"update-manifest.json"),Convert.ToHexString(SHA256.HashData(original)));
+            }
+            DesktopUpdates.VerifyDirectory(plan.Package,plan.Tag);
             var result=await DesktopUpdates.InstallAsync(install,plan.Package,plan.Tag,async path=>
             {
                 using var process=StartInstalled(path,plan);
@@ -156,8 +184,16 @@ internal sealed class DesktopAutoUpdate : IDisposable
     }
     private static void WriteResult(DesktopUpdatePlan plan,bool success,string? status=null)
     {
-        var state=JsonSerializer.Deserialize<DesktopUpdateState>(File.ReadAllText(plan.StatePath))??new();
-        LocalStorage.AtomicWrite(plan.StatePath,JsonSerializer.SerializeToUtf8Bytes(state with{Enabled=false,FailedTag=success?null:plan.Tag,Status=status??(success?"已更新到 "+plan.Tag:"更新失败，已恢复旧版"),NextCheck=default}));
+        var state=ReadState(plan.StatePath);
+        var updated=state with
+        {
+            Enabled=state.OptedIn,OptInVersion=state.OptedIn?DesktopUpdateState.ConsentVersion:0,
+            PendingTag=null,PendingHash=null,FailedTag=success?null:plan.Tag,
+            Status=status??(success?"已更新到 "+plan.Tag:"更新失败，已恢复旧版"),
+            NextCheck=state.OptedIn?DateTimeOffset.UtcNow+CheckInterval:default
+        };
+        LocalStorage.AtomicWrite(plan.StatePath,JsonSerializer.SerializeToUtf8Bytes(updated));
+        RemoveCache(Path.GetDirectoryName(plan.StatePath)!);
     }
     internal static void WriteHealthReceipt(string path)
     {

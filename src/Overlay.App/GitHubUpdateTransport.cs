@@ -9,7 +9,7 @@ namespace Overlay.App;
 
 internal interface IDesktopUpdateTransport : IDisposable
 {
-    Task<(string Json,bool Private)> LatestAsync(CancellationToken ct);
+    Task<(string Json,bool Private)> LatestAsync(CancellationToken ct,bool allowPrivate=true);
     Task DownloadAsync(DesktopRelease release,bool isPrivate,string zip,CancellationToken ct);
 }
 
@@ -21,11 +21,11 @@ internal sealed class GitHubUpdateTransport : IDesktopUpdateTransport
         client.DefaultRequestHeaders.UserAgent.ParseAdd("FeishuMessageOverlay/"+DesktopAutoUpdate.CurrentVersion[1..]);
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
-    public async Task<(string Json,bool Private)> LatestAsync(CancellationToken ct)
+    public async Task<(string Json,bool Private)> LatestAsync(CancellationToken ct,bool allowPrivate=true)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var response=await client.GetAsync($"https://api.github.com/repos/{DesktopUpdates.Repository}/releases/latest",HttpCompletionOption.ResponseHeadersRead,timeout.Token);
-        if(response.StatusCode==HttpStatusCode.NotFound)
+        if(allowPrivate&&response.StatusCode==HttpStatusCode.NotFound)
         {
             // Existing gh login stays in its own credential store. Never export a token.
             var json=await RunGitHubAsync(["api",$"repos/{DesktopUpdates.Repository}/releases/latest"],timeout.Token);
