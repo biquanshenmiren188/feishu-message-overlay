@@ -4,6 +4,7 @@
 export function createFeedLayout(board, feed, reader, empty, guardScroll) {
   const stamps = new WeakMap();
   let anchor = null, hold = null, releaseSpace = null, reference = null;
+  let pinRevision=0, pinRemainder=0, pinScroll=null;
   const gaps = new Set();
   const signature = row => JSON.stringify(row);
 
@@ -51,6 +52,8 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
 
   function cancelRestore() {
     anchor = reference = null;
+    pinRevision++;
+    pinScroll=null;
     if (hold) hold.restore = false;
   }
   for (const name of ['wheel','touchstart','pointerdown','keydown']) {
@@ -139,5 +142,45 @@ export function createFeedLayout(board, feed, reader, empty, guardScroll) {
     }
   }
 
-  return {stage, draw, restore, cancelRestore, get holding(){return !!hold;}};
+  // The independent pin history may reflow between two ordinary feed batches.
+  // Keep the text at the same screen coordinate, including fractional zoom.
+  // Waiting for the current render to finish also covers a pin and a feed
+  // layout pass in the same task. A newer feed or a gesture takes precedence.
+  function resizePin(change) {
+    const last=feed.lastElementChild, box=board.getBoundingClientRect();
+    const revision=++pinRevision;
+    if(hold||!last||!last.dataset.id||box.bottom<=0||box.top>=innerHeight||
+        board.scrollHeight<=board.clientHeight+2||board.scrollTop<=1){
+      pinScroll=null;
+      return change();
+    }
+    const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;
+    const before=last.getBoundingClientRect().bottom+
+      (pinScroll===board.scrollTop?pinRemainder:0);
+    change();
+    queueMicrotask(()=>{
+      if(hold||revision!==pinRevision||feed.lastElementChild!==last||!last.isConnected)return;
+      const diff=last.getBoundingClientRect().bottom-before;
+      if(Math.abs(diff)<.5){
+        pinScroll=board.scrollTop;
+        pinRemainder=-diff;
+        return;
+      }
+      guardScroll();
+      if(atEnd){
+        // fitCards aligns whole rows at the bottom. Keep that same bottom
+        // inset across a pin-only resize without pushing the last row away.
+        const available=board.scrollHeight-board.clientHeight-board.scrollTop;
+        const pad=parseFloat(getComputedStyle(board).paddingBottom)||0;
+        board.style.paddingBottom=Math.max(0,Math.min(board.clientHeight/4,pad+diff-available))+'px';
+        board.scrollTop=board.scrollHeight;
+      }else board.scrollTop+=diff;
+      reference=null;
+      pinScroll=board.scrollTop;
+      const rounding=before-last.getBoundingClientRect().bottom;
+      pinRemainder=Math.abs(rounding)<1.2?rounding:0;
+    });
+  }
+
+  return {stage, draw, restore, cancelRestore, resizePin, get holding(){return !!hold;}};
 }

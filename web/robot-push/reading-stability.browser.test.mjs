@@ -185,6 +185,74 @@ async function move(page,step,mobile){
 }
 
 const options={skip:!playwright&&'Playwright unavailable'};
+for(const [engine,width,entry] of [
+  ['chromium',1512,'robot-push'],['chromium',393,'push-test'],['webkit',393,'robot-push'],
+  ['chromium',320,'robot-push']
+])test('a different number of pinned lines keeps ordinary text in place '+engine+' '+width+' '+entry,options,async t=>{
+  const {page,step,read,errors}=await launch(t,{engine,width,height:880,entry});
+  await page.evaluate(()=>{
+    const normal=window.fetch;
+    window.pinLines=3;
+    window.fetch=async(url,options)=>{
+      const res=await normal(url,options);
+      if(!String(url).includes('pinned-history'))return res;
+      const data=await res.json(),last=data.messages.at(-1);
+      last.body=Array.from({length:pinLines},(_,i)=>'R1｜FF｜买 ASTER 永续 → 卖 OKX 永续\n净均 +0.32% · ACTIVE '+i+'s').join('\n');
+      last.title='强信号聚集｜EXAMPLE｜'+pinLines+'组';
+      return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});
+    };
+  });
+  const sample=()=>page.evaluate(()=>{
+    const b=document.querySelector('#board'),top=b.getBoundingClientRect().top;
+    const rows=[...document.querySelectorAll('#feed>article')];
+    const row=rows.find(el=>el.getBoundingClientRect().top>top+42);
+    window.pick??=row.dataset.id;
+    const pin=document.querySelector('#pinned');
+    return {position:rows.find(el=>el.dataset.id===pick).getBoundingClientRect().top,
+      pins:pin.children.length,height:pin.clientHeight,scroll:b.scrollTop,
+      page:scrollY,pinBottom:pin.scrollHeight-pin.clientHeight-pin.scrollTop,
+      end:b.scrollHeight-b.clientHeight-b.scrollTop};
+  });
+  async function resize(n,touch=false){
+    await step(3200);
+    const a=await sample();
+    await page.evaluate(({n,touching})=>{
+      if(touching)touch('touchstart');
+      window.pinLines=n;dispatchEvent(new Event('focus'));
+    },{n,touching:touch});
+    await step(170);
+    if(touch){
+      const moving=await sample();
+      assert.equal(moving.height,a.height,'defer pin size during contact');
+      assert.equal(moving.scroll,a.scroll);
+      await page.evaluate(()=>touch('touchend'));
+      await step(420);
+    }
+    return sample();
+  }
+  const verify=async(tail=false)=>{
+    const original=await sample();
+    const initial=await read();
+    for(const lines of [5,2,4,3]){
+      const next=await resize(lines,!tail&&lines===5&&width<900);
+      const note=JSON.stringify({original,next,lines});
+      assert.equal(next.pins,5);assert.ok(Math.abs(next.pinBottom)<=2,note);
+      if(lines===5)assert.ok(next.height>original.height+15,'pin must grow naturally');
+      if(lines===2)assert.ok(next.height<original.height-8,'pin must also shrink');
+      assert.ok(Math.abs(next.position-original.position)<=1.2,note);
+      assert.equal(next.page,original.page);
+      if(tail)assert.ok(Math.abs(next.end)<=2,note);
+      assert.equal((await read()).now,initial.now,'resizing is not a reading gesture');
+    }
+  };
+  await verify(true);
+  await move(page,step,width<900);
+  await page.evaluate(()=>{window.pick=null;scrollTo(0,0);});
+  await step(350);
+  await verify(false);
+  assert.deepEqual(errors,[]);
+});
+
 for(const [entry,width] of [['robot-push',1512],['push-test',390]])
 test('cold load needs proof, then freezes same-ID edits without leaking newer values '+entry,options,async t=>{
   const {page,read,step,errors}=await launch(t,{engine:'chromium',width,height:845,entry,cold:true});

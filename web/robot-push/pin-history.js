@@ -3,6 +3,7 @@ import {isStockZone,stockGroupMatches,zoneMessage,zoneMessages} from './feed-zon
 import {filterBotMessage} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken as token} from './bot-filters.js';
 import {retryable,SNAPSHOT_TTL,snapshotLabel} from './policy-refresh.js';
+import {mobileScrollGate} from './mobile-scroll.js';
 
 export function historyRows(data){
  if(!data||!Array.isArray(data.messages)||data.messages.length>5)throw Error('置顶历史格式无效');
@@ -37,7 +38,7 @@ export function visiblePins(current,rows,filters,stockGroupId){
  const projected=filterBotMessage(zoneMessage(current),filters);if(projected&&(isStockZone()||projected.title.includes('强信号聚集')))unique.set(projected.id,projected);
  return [...unique.values()].sort((a,b)=>Date.parse(b.sentAt)-Date.parse(a.sentAt)).slice(0,5).reverse();
 }
-export function createPinHistory({element,renderCard,onLayout=()=>{}}){
+export function createPinHistory({element,renderCard,onLayout=()=>{},resizePin=change=>change()}){
  let current=null,rows=[],identity=token(),epoch=0,controller=null,signature='',lastFetch=0,retry=null,following=true,resizing=false,lastHeight=0;
  let stockGroupId='',historyAt=null,historyDeadline;
  // Two real scroll viewports: ordinary rows must never pass behind the pin.
@@ -49,9 +50,14 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  function size(){
   const first=element.lastElementChild,style=first&&getComputedStyle(first);
   const height=first?first.getBoundingClientRect().height+(parseFloat(style.marginTop)||0)+(parseFloat(style.marginBottom)||0):0;
-  if(height>0)element.style.setProperty('--pin-history-height',height+'px');else element.style.removeProperty('--pin-history-height');
-  if(following)element.scrollTop=element.scrollHeight;
-  if(height!==lastHeight){lastHeight=height;onLayout();}
+  function commit(){
+   if(height>0)element.style.setProperty('--pin-history-height',height+'px');else element.style.removeProperty('--pin-history-height');
+   if(following)element.scrollTop=element.scrollHeight;
+   if(height!==lastHeight){lastHeight=height;onLayout();}
+  }
+  if(lastHeight>0&&height>0&&height!==lastHeight&&!resizing){
+   if(!mobileScrollGate.defer(size))resizePin(commit);
+  }else commit();
  }
  function anchor(){if(element.scrollHeight-element.clientHeight-element.scrollTop<=2)return null;const top=element.getBoundingClientRect().top,item=[...element.children].find(n=>n.getBoundingClientRect().bottom>top+1);return item?{id:item.dataset.id,offset:item.getBoundingClientRect().top-top}:null;}
  function visible(){return isStockZone()||botFiltersReady()?visiblePins(current,rows,getBotFilters(),stockGroupId):[];}

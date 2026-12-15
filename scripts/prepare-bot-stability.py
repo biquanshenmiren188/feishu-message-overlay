@@ -32,6 +32,14 @@ EXTRA_IMPORTS = {
     "pin-history.js": "pin-history-ss-08ad0b5bc00a329a.js",
     "bot-audio.js": "bot-audio-ss-15d6627515f23677.js",
 }
+RECOVERY_RUNTIMES = {
+    "bot": "66439189a64ebd96757bb416850ea9a33cdb83d474b335aaa0a42b2e7d0791cb",
+    "pwa": "c4b840367502c2e97d35d840cf794f3f82248dcb6d1656fd2791bd428b2c51a9",
+}
+RECOVERY_IMPORTS = {
+    "feed-layout.js": "feed-layout-stable-d79c558d45b53139.js",
+    "pin-history.js": "pin-history-stable-3c4407efcb135238.js",
+}
 # Bind to the same modules as the active three-zone runtime. In particular a
 # second instance of bot-filters.js would have its own cache and event queue.
 DEPENDENCIES = {
@@ -154,17 +162,24 @@ def build(inputs, output):
         runtime = (inputs/old.removeprefix("/radar/")).read_bytes()
         if html.count(old.encode()) != (2 if kind == "bot" else 1):
             raise ValueError("Unreviewed runtime " + old)
-        if sha(runtime) == STABLE_RUNTIMES[kind]:
+        recovery = sha(runtime) == RECOVERY_RUNTIMES[kind]
+        if recovery:
+            new = replace(runtime.decode(), [(PUBLIC + filename, urls[key])
+                                             for key, filename in RECOVERY_IMPORTS.items()])
+        elif sha(runtime) == STABLE_RUNTIMES[kind]:
             new = replace(runtime.decode(), [(PUBLIC + filename, urls[key])
                                              for key, filename in STABLE_IMPORTS.items()])
         elif sha(runtime) == RUNTIMES[kind]:
             new = patch_runtime(kind, runtime.decode(), urls)
         else:
             raise ValueError("Unreviewed runtime " + old)
-        declaration, policy = (("function ze(zoneChanged=false){", "bt") if kind == "bot" else
-                               ("function Nt(zoneChanged=false){", "__cardPolicy"))
-        new = replace(new, [(PUBLIC+filename, urls[key]) for key, filename in EXTRA_IMPORTS.items()] +
-                      [(declaration, declaration+"if("+policy+".showSnapshot(zoneChanged))return;")])
+        if not recovery:
+            declaration, policy = (("function ze(zoneChanged=false){", "bt") if kind == "bot" else
+                                   ("function Nt(zoneChanged=false){", "__cardPolicy"))
+            new = replace(new, [(PUBLIC+filename, urls[key]) for key, filename in EXTRA_IMPORTS.items()] +
+                          [(declaration, declaration+"if("+policy+".showSnapshot(zoneChanged))return;")])
+        pin = 'SSZonePinHistory({element:Q,' if kind == 'bot' else 'createPinHistory({element:H,'
+        new = replace(new, [(pin, pin+'resizePin:botLayout.resizePin,')])
         url = asset("bot-entry-runtime", new.encode(), old.rsplit('/',1)[0]+'/')
         page = html.replace(old.encode(), url.encode())
         dest = output / "radar" / rel

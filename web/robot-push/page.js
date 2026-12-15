@@ -15,7 +15,7 @@ const noticeUrl='./notice.wav?v=20261003m';
 const $=id=>document.getElementById(id),store=new FeedStore(),reader=new CarouselReader();
 const board=$('board'),feed=$('feed'),pin=$('pinned');let timer=null,poll=null,newCount=0,lastPinKey=null,lastWindowKey=null,manualHeld=false;
 const feedLayout=createFeedLayout(board,feed,reader,$('empty'),guardScroll);
-const pinHistory=createPinHistory({element:pin,renderCard:message=>card(message,true),onLayout:()=>{const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;fitKey='';fitCards(true);if(atEnd){guardScroll();board.scrollTop=board.scrollHeight;}updateLatest();updateProgress();}});
+const pinHistory=createPinHistory({element:pin,resizePin:feedLayout.resizePin,renderCard:message=>card(message,true),onLayout:()=>{const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;fitKey='';fitCards(true);if(atEnd){guardScroll();board.scrollTop=board.scrollHeight;}updateLatest();updateProgress();}});
 const demo=new URLSearchParams(location.search).get('mode')==='demo';
 let soundWanted=false,audio=null,primed=false,lastTone=-Infinity,toneRequests=0,audioBuffer=null,soundBusy=false,soundFailed=false;const activeSounds=new Set();const openedAt=Date.now();
 try{const p=JSON.parse(localStorage.getItem('robot-push-ui')||'{}');reader.configure(p.enabled!==false,p.seconds||5,Date.now());soundWanted=p.sound===true;}catch{}
