@@ -302,7 +302,7 @@ for (const [engine,width,height,entry] of [
     await open.click();
     assert.equal(await settings.getByLabel('R1 铃声',{exact:true}).inputValue(),'tri-tone');
     const select=settings.getByLabel('R2 铃声',{exact:true});
-    for (const id of ['glass','mallet','echo']) await select.selectOption(id);
+    for (const id of ['glass','mallet','desk','bright','tap','drop','triple','steps','swap','long','echo']) await select.selectOption(id);
     await settings.getByRole('button',{name:'关闭',exact:true}).click();
     await page.reload();
     await verifyZone(false);
@@ -332,13 +332,13 @@ for (const [engine,width,height,entry] of [
     await dialog.getByRole('button',{name:'试听 R1 铃声',exact:true}).click();
     const r1Wave=await awaitSound(0);
     const previews=new Map([['tri-tone',r1Wave]]);
-    for (const id of ['default','glass','mallet','echo']) {
+    for (const id of ['default','glass','mallet','desk','bright','tap','drop','triple','steps','swap','long','echo']) {
       await r2Select.selectOption(id);
       assert.equal((await played()).length,previews.size,'selecting a tone must be silent');
       await dialog.getByRole('button',{name:'试听 R2 铃声',exact:true}).click();
       previews.set(id,await awaitSound(previews.size));
     }
-    assert.equal(new Set(previews.values()).size,5,'each new sound differs from the others and the ordinary alert');
+    assert.equal(new Set(previews.values()).size,13,'each new sound differs from the others and the ordinary alert');
     const r2Wave=previews.get('echo');
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false','preview does not enable notifications');
@@ -472,6 +472,13 @@ for (const [engine,width,height,entry] of [
     const upgrade={...newMarketPin,id:'new-market-upgrade',body:newMarketPin.body.replace('R0｜','R2｜')};
     await page.evaluate(m=>window.nextZonePin(m),upgrade);
     assert.equal(await awaitSound(beforePin),r2Wave,'a genuine same-zone upgrade through the threshold sounds once');
+    await openTones.click();
+    await dialog.getByLabel('R3 铃声',{exact:true}).selectOption('desk');
+    await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await page.waitForTimeout(2050);
+    assert.equal(await starts(),beforePin+1);
+    await sendChecked('desk-regular-r3','R3');
+    assert.equal(await awaitSound(beforePin+1),previews.get('desk'),'a new R3 uses the same double chime as its preview');
     await page.locator('#sound').click();
     await page.evaluate(()=>window.nextZonePin(null));
     await quick.getByRole('button',{name:'不限',exact:true}).click();

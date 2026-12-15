@@ -27,7 +27,7 @@ async function staticAsset(route){
   return route.fulfill({status:404,body:''});
 }
 
-function synthetic({autoplay,auth,count}){
+function synthetic({autoplay,auth,count,cold}){
   const ports=[],start=Date.now()-50000;
   window.bad={};
   window.totalCards=18;
@@ -45,7 +45,7 @@ function synthetic({autoplay,auth,count}){
     const active=Array.from({length:totalCards},(_,i)=>({
       id:'c'+i,strategy:'FF',pair:'p'+i,asset:i>=18?'AAA'+i:'ASSET'+String(i).padStart(2,'0'),
       enteredAt:new Date(start).toISOString(),updatedAt:time,validUntil:new Date(Date.now()+120000).toISOString(),
-      trigger:'v2_price_window',v2Residual:{level:1,bps:15},radarUrl:'https://reader.test/radar/?q=EXAMPLE',
+      trigger:'v2_price_window',v2Residual:{level:window.gradeSamples?[0,1,2,3,4,6,10][i%7]:1,bps:15},radarUrl:'https://leida.shenmiren.work/radar/?q=EXAMPLE',
       details:{legs:['GATE','BITGET'].map(exchange=>({exchange,spot:false,symbol:'EXAMPLEUSDT',volume:1e6})),
         netBps:20,marketBps:30,p75Bps:40}
     }));
@@ -97,9 +97,27 @@ function synthetic({autoplay,auth,count}){
     if(api==='feed.json'||api==='basispulse.json')return json(data(api.split('.')[0]));
     return json({},404);
   };
+  if(cold){
+    const normal=window.fetch;
+    window.cold=true;
+    window.fetch=(url,options)=>window.cold&&/(card|message)-decisions$/.test(url)?
+      new Promise(()=>{}):normal(url,options);
+    window.WebSocket=class {
+      constructor(url){this.url=url;queueMicrotask(()=>this.onopen?.());}
+      close(){}
+      send(frame){
+        const {channel,token}=JSON.parse(frame);
+        if(token!=='synthetic')throw Error('Unexpected test identity');
+        setTimeout(async()=>{
+          const response=await normal(channel==='feed'?'message-decisions':'card-decisions');
+          this.onmessage?.({data:JSON.stringify({status:200,data:await response.json()})});
+        },80);
+      }
+    };
+  }
 }
 
-async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,count=30}){
+async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,count=30,cold=false}){
   const browser=await playwright[engine].launch({headless:true});
   t.after(()=>browser.close());
   const mobile=width<1000;
@@ -109,13 +127,18 @@ async function launch(t,{engine,width,height,entry,autoplay=false,auth=true,coun
   const start=new Date('2026-12-15T11:00:00Z');
   await page.clock.install({time:start});
   await page.clock.pauseAt(new Date(+start+60000));
-  await context.addInitScript(synthetic,{autoplay,auth,count});
+  await context.addInitScript(synthetic,{autoplay,auth,count,cold});
   await context.route('**/*',staticAsset);
   await page.goto('https://reader.test/radar/'+entry+'/');
   const step=async ms=>{await page.clock.runFor(ms);await page.evaluate(()=>Promise.resolve());};
-  await page.locator('.bp-board').waitFor({state:'attached',timeout:10000});
+  await page.locator('.bp-board').waitFor({state:'attached',timeout:25000});
   assert.deepEqual(errors,[]);
   await step(160);
+  if(cold){
+    await step(910);
+    assert.equal(await page.locator('#feed > article,.bp-board > .bp-card').count(),0);
+    await step(680);
+  }
   await page.locator('#feed > article').nth(count-1).waitFor({state:'attached',timeout:10000});
   await page.locator('.bp-board > .bp-card').nth(17).waitFor({state:'attached',timeout:10000});
   await step(170);
@@ -162,6 +185,33 @@ async function move(page,step,mobile){
 }
 
 const options={skip:!playwright&&'Playwright unavailable'};
+for(const [entry,width] of [['robot-push',1512],['push-test',390]])
+test('cold load needs proof, then freezes same-ID edits without leaking newer values '+entry,options,async t=>{
+  const {page,read,step,errors}=await launch(t,{engine:'chromium',width,height:845,entry,cold:true});
+  const state=await read();
+  assert.equal(state.count,30);assert.equal(state.cards,18);
+  const proof=await page.evaluate(()=>['messageRuleTiming','cardRuleTiming'].map(key=>JSON.parse(document.documentElement.dataset[key]).recovered));
+  assert.deepEqual(proof,[1,1]);
+  await page.evaluate(()=>{
+    window.cold=false;
+    window.bad={'message-decisions':503,'card-decisions':503};
+  });
+  await step(10500);
+  const row=page.locator('#feed > [data-id="m24"]');
+  const saved=await row.textContent();
+  await page.evaluate(()=>{
+    rows[23]={...rows[23],title:'CHANGED',body:'After proof expired'};
+    notify('feed');window.totalCards=23;notify('basispulse');
+  });
+  await step(500);
+  assert.equal(await row.textContent(),saved);
+  assert.equal((await read()).cards,18);
+  await page.evaluate(()=>document.dispatchEvent(new Event('radar-rules-saved')));
+  await step(200);
+  assert.equal((await read()).count,0);assert.equal((await read()).cards,0);
+  assert.equal(await page.locator('[data-bot-feed-snapshot],[data-expired-snapshot]').count(),0);
+  assert.deepEqual(errors,[]);
+});
 for(const [engine,width,height,entry] of [
   ['chromium',1512,835,'robot-push'],['chromium',393,852,'robot-push'],
   ['webkit',382,812,'push-test'],['chromium',320,690,'push-test']
@@ -191,6 +241,19 @@ for(const [engine,width,height,entry] of [
   assert.equal(pending.cards,18);assert.equal(pending.count,29);
   assert.equal(await page.locator('#feed > [data-id="m31"]').count(),0);
   await step(9400);
+  const stale=await read();
+  assert.equal(stale.pins,5);assert.equal(stale.count,29);assert.equal(stale.cards,18);
+  compare(pending,stale);
+  assert.equal(await page.locator('#feed > [data-id="m31"]').count(),0);
+  assert.equal(await page.locator('.bp-board > .bp-card[data-expired-snapshot]').count(),18);
+  assert.equal(await page.evaluate(()=>savedRow.isConnected&&savedCard.isConnected),true);
+  assert.match(await page.locator('.bp-policy-status').innerText(),/已过期 · \d\d:\d\d:\d\d 快照/);
+  assert.match(await page.locator('#bot-filter-summary').getAttribute('data-bot-feed-snapshot'),/已过期/);
+  // The 60-second cap is anchored to the previous confirmation, not a retry.
+  await page.clock.fastForward(46500);
+  assert.equal((await read()).count,29);
+  assert.equal((await read()).cards,18);
+  await step(4100);
   const lost=await read();
   assert.equal(lost.pins,5);assert.equal(lost.count,0);assert.equal(lost.cards,0);
   assert.equal(lost.active,'— ACTIVE');
@@ -205,9 +268,10 @@ for(const [engine,width,height,entry] of [
   const recovered=await read();
   assert.equal(await page.locator('.bp-empty').evaluate(el=>el.hidden&&!el.style.top),true);
   assert.equal(recovered.count,30);assert.equal(recovered.cards,18+before.columns);assert.equal(recovered.pins,5);
-  // A pending-count label may wrap, so compare the scroll offsets of the
-  // same toolbar layout. The actual reading point is fixed in both states.
-  compare({...before,top:pending.top},recovered);
+  // The 60s wait now spans a sort, which inserts a whole row above us.
+  // Require the original message and card at the same on-screen coordinates.
+  compare(pending,recovered,{exact:false});
+  assert.equal(pending.top,recovered.top);
   // Re-sort with a new asset at the front. Existing articles, controls and
   // the original reading point should survive the ten-second quote refresh.
   await page.evaluate(()=>{
@@ -256,6 +320,85 @@ for(const [engine,width,height,entry] of [
   await step(450);
   const denied=await read();
   assert.equal(denied.count,0);assert.equal(denied.cards,0);
+  assert.deepEqual(errors,[]);
+});
+
+for(const [engine,width,height,entry] of [
+  ['chromium',1512,875,'robot-push'],['chromium',360,800,'push-test'],
+  ['webkit',393,852,'robot-push'],['webkit',320,740,'push-test']
+])test('rank borders, local clips and recommended tones '+engine+' '+width+' '+entry,options,async t=>{
+  const {page,step,errors}=await launch(t,{engine,width,height,entry});
+  await page.evaluate(()=>{window.gradeSamples=true;notify('basispulse');});
+  await step(10600);
+  const click=async (name,scope=page)=>scope.getByRole('button',{name,exact:true}).evaluate(b=>b.click());
+  for(const layout of ['cards','list']){
+    if(layout==='list'){await click('列表');await step(150);}
+    const info=await page.evaluate(()=>{
+      const board=document.querySelector('.bp-board');
+      const finishBorders=()=>board.getAnimations({subtree:true})
+        .filter(a=>a.transitionProperty?.startsWith('border')||a.transitionProperty==='box-shadow').forEach(a=>a.finish());
+      finishBorders();
+      const geometry=()=>[...board.children].map(node=>[node.offsetWidth,node.offsetHeight,node.offsetLeft,node.offsetTop]);
+      const withStyles=geometry();
+      const style=[...document.styleSheets].find(s=>s.href?.includes('bot-reader'));
+      if(!style)throw new Error('missing rank stylesheet');
+      style.disabled=true;
+      const baseline=geometry();
+      style.disabled=false;
+      finishBorders();
+      return {same:JSON.stringify(baseline)===JSON.stringify(withStyles),mode:board.dataset.view||'cards',
+        overflow:document.documentElement.scrollWidth-innerWidth,
+        styles:[...board.querySelectorAll(':scope > .bp-card')].map(c=>{
+          const css=getComputedStyle(c);
+          return [c.dataset.rank,css.borderTopColor,css.boxShadow,getComputedStyle(c.querySelector('.bp-level')).borderTopColor];
+        })};
+    });
+    assert.equal(info.mode,layout);assert.equal(info.same,true,'accent cannot resize or move a card');
+    assert.ok(info.overflow<=1,'page width +'+info.overflow);
+    const colors=new Map(info.styles.map(([r,c])=>[r,c]));
+    assert.equal(colors.size,7);
+    assert.equal(new Set(colors.values()).size,7,JSON.stringify([...colors]));
+    for(const [rank,color,stroke,badge] of info.styles){
+      assert.equal(badge,color,'rank badge '+rank);assert.ok(stroke.includes(color)&&stroke.includes('inset'),stroke);
+    }
+  }
+  await click('铃声设置');await step(100);
+  const settings=page.getByRole('dialog',{name:'铃声设置'});
+  const selected=()=>settings.locator('.rank-tones-row select').evaluateAll(items=>items.map(i=>i.value));
+  const old=await selected();
+  assert.equal(old.length,7);assert.equal(old[1],'tri-tone');
+  assert.equal(await settings.locator('#bot-tone-R2 option').count(),16);
+  assert.ok(await settings.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().left>=0));
+  await click('一键推荐',settings);
+  const picked=['tap','desk','drop','triple','steps','swap','long'];
+  assert.deepEqual(await selected(),picked);
+  await click('撤销推荐',settings);
+  assert.deepEqual(await selected(),old);
+  await click('一键推荐',settings);
+  await settings.getByLabel('提示音量').evaluate(el=>{el.value='65';el.dispatchEvent(new Event('input'));});
+  let imported;
+  if(engine==='chromium'){
+    await settings.locator('input[type=file]').setInputFiles({name:'测试片段.wav',mimeType:'audio/wav',
+      buffer:await readFile(new URL('../../assets/audio/notice.wav',import.meta.url))});
+    await settings.locator('.tone-clip-edit').waitFor({state:'visible',timeout:5000});
+    await click('加入铃声库',settings);
+    imported=await settings.locator('#bot-tone-R2').evaluate(el=>{
+      el.value=[...el.options].find(o=>o.textContent==='测试片段').value;
+      el.dispatchEvent(new Event('change'));return el.value;
+    });
+    assert.ok(imported);picked[2]=imported;
+  }
+  await click('关闭',settings);
+  await page.reload();await page.locator('.bp-board').waitFor({state:'attached',timeout:25000});
+  await step(350);await click('铃声设置');await step(100);
+  assert.deepEqual(await selected(),picked);
+  assert.equal(await settings.getByLabel('提示音量').inputValue(),'65');
+  if(imported){
+    page.once('dialog',d=>d.accept());
+    await click('删除铃声',settings);
+    assert.equal((await selected())[2],'default');
+    assert.equal(await settings.locator('#bot-tone-R2 option').count(),16);
+  }
   assert.deepEqual(errors,[]);
 });
 
@@ -308,7 +451,9 @@ test('independent failures and an intervening gesture never pull the reader back
   });
   await step(10800);
   let s=await read();
-  assert.equal(s.count,30);assert.equal(s.cards,0);
+  assert.equal(s.count,30);assert.equal(s.cards,18);
+  assert.equal(await page.locator('[data-expired-snapshot]').count(),18);
+  assert.equal(await page.locator('[data-bot-feed-snapshot]').count(),0);
   assert.equal(s.first,base.first);assert.equal(s.pageY,base.pageY);
   await page.evaluate(()=>{
     const pane=document.querySelector('#basis-pane');
@@ -323,7 +468,9 @@ test('independent failures and an intervening gesture never pull the reader back
   assert.ok(Math.abs(s.pageY-base.pageY-220)<=1);
   await step(7000);
   const gap=await read();
-  assert.equal(gap.count,0);assert.equal(gap.cards,18);
+  assert.equal(gap.count,30);assert.equal(gap.cards,18);
+  assert.equal(await page.locator('[data-expired-snapshot]').count(),0);
+  assert.equal(await page.locator('[data-bot-feed-snapshot]').count(),1);
   assert.equal(gap.card,s.card);assert.equal(gap.cardOffset,s.cardOffset);
   await page.evaluate(()=>{window.bad={};});
   await step(3400);
@@ -331,5 +478,104 @@ test('independent failures and an intervening gesture never pull the reader back
   await step(125);
   const back=await read();
   compare(s,back);
+  assert.deepEqual(errors,[]);
+});
+
+for(const [engine,width,height,entry] of [
+  ['chromium',1512,835,'robot-push'],['chromium',393,852,'robot-push'],
+  ['webkit',393,852,'push-test'],['chromium',320,690,'push-test']
+])test('stalled HTTP checks: independent rechecks keep the same rows and scroll '+[engine,width,entry].join(' '),options,async t=>{
+  const {page,read,step,errors}=await launch(t,{engine,width,height,entry});
+  await move(page,step,width<1000);
+  const before=await read();
+  await page.evaluate(()=>{
+    const usual=window.fetch;
+    const urlOf=x=>new URL(typeof x==='string'?x:x.url,location.href);
+    window.hold=true;
+    window.alternateEnabled=true;
+    window.alternateStatus={};
+    window.rechecks=[];
+    window.waitFrames=0;
+    window.lateProofs=[];
+    window.watch=new MutationObserver(()=>{
+      if(!document.querySelector('#feed > article')||!document.querySelector('.bp-board > .bp-card'))
+        window.waitFrames++;
+    });
+    watch.observe(document.body,{childList:true,subtree:true});
+    window.savedRow=document.querySelector('#feed > [data-id="m12"]');
+    window.savedCard=document.querySelector('.bp-board > .bp-card');
+    window.fetch=(url,options)=>{
+      if(!window.hold||!/(?:message|card)-decisions$/.test(urlOf(url).pathname))return usual(url,options);
+      // The browser may deliver the old response even after cancellation.
+      return new Promise(resolve=>window.lateProofs.push(()=>resolve(usual(url,options))));
+    };
+    window.WebSocket=class {
+      constructor(url){
+        this.url=url;
+        if(url!=='wss://reader.test/radar/push-test/api/rule-recheck')throw Error('wrong URL');
+        setTimeout(()=>this.onopen?.(),160);
+      }
+      close(){this.closed=true;}
+      send(raw){
+        if(this.closed)throw Error('closed');
+        const {channel,token}=JSON.parse(raw);
+        if(token!=='synthetic')throw Error('unrecognized test account');
+        window.rechecks.push(channel);
+        if(!window.alternateEnabled)return;
+        setTimeout(async()=>{
+          const action=channel==='cards'?'card-decisions':'message-decisions';
+          const res=await usual('/radar/push-test/api/'+action);
+          this.onmessage?.({data:JSON.stringify({status:window.alternateStatus[channel]||res.status,data:await res.json()})});
+        },165);
+      }
+    };
+    window.dispatchEvent(new Event('focus'));
+  });
+  for(let i=0;i<12;i++){
+    await step(2460);
+    const current=await read();
+    assert.equal(current.count,30);assert.equal(current.cards,18);
+    compare(before,current);
+  }
+  const stats=await page.evaluate(()=>({
+    feed:JSON.parse(document.documentElement.dataset.messageRuleTiming),
+    cards:JSON.parse(document.documentElement.dataset.cardRuleTiming),
+    waitFrames,late:lateProofs.length,stable:savedRow.isConnected&&savedCard.isConnected
+  }));
+  assert.ok(stats.feed.recovered>=8&&stats.cards.recovered>=8,JSON.stringify(stats));
+  assert.equal(stats.waitFrames,0);
+  assert.ok(stats.stable&&stats.late>=16);
+  // If both transports fail, no auth extension. Revalidate on network return.
+  await page.evaluate(()=>{watch.disconnect();window.alternateEnabled=false;});
+  await step(12800);
+  const gap=await read();assert.equal(gap.count,30);assert.equal(gap.cards,18);
+  compare(before,gap);
+  assert.equal(await page.locator('.bp-board .bp-age').first().innerText(),'已过期');
+  assert.equal(await page.locator('.bp-board button[data-action="copy"]').first().isEnabled(),true);
+  assert.equal(await page.locator('.bp-board button[data-action="manage-rules"]').first().isEnabled(),true);
+  assert.equal(await page.locator('.bp-board .bp-radar').first().getAttribute('href')!==null,true);
+  assert.ok(await page.evaluate(async()=>{
+    let copied='';
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{copied=text;}}});
+    document.querySelector('.bp-board button[data-action="copy"]').click();
+    await Promise.resolve();
+    return Boolean(copied);
+  }),'copy uses the frozen card in an isolated clipboard');
+  assert.equal(gap.active,'— ACTIVE');
+  await page.evaluate(()=>{window.hold=false;window.dispatchEvent(new Event('online'));});
+  await step(8200);
+  const after=await read();compare(before,after);
+  assert.equal(await page.locator('[data-bot-feed-snapshot],[data-expired-snapshot]').count(),0);
+  assert.equal(after.count,30);assert.equal(after.cards,18);
+  await page.evaluate(()=>{
+    window.hold=true;window.alternateEnabled=true;
+    window.alternateStatus={feed:401,cards:403};
+    window.dispatchEvent(new Event('focus'));
+  });
+  await step(2300);
+  await page.evaluate(()=>lateProofs.splice(0).forEach(f=>f()));
+  await step(180);
+  const denied=await read();
+  assert.equal(denied.count,0);assert.equal(denied.cards,0);
   assert.deepEqual(errors,[]);
 });

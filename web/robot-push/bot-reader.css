@@ -1,0 +1,86 @@
+/* Rank colors use an inset stroke. Neither row heights nor grid gaps change. */
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="grey"][data-rank="0"]{--bot-edge:#64748b;--bot-ink:#475569}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="grey"][data-rank="1"]{--bot-edge:#007f90;--bot-ink:#006574}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="blue"][data-rank="2"]{--bot-edge:#2563eb;--bot-ink:#1e52bc}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="blue"][data-rank="3"]{--bot-edge:#7c3aed;--bot-ink:#6d28d9}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="yellow"]{--bot-edge:#b78100;--bot-ink:#805900}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="orange"]{--bot-edge:#db580b;--bot-ink:#ab400a}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone="red"]{--bot-edge:#ce1953;--bot-ink:#ac1243}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone]:not([data-rank="unknown"]){
+  border-color:var(--bot-edge)!important;
+  box-shadow:inset 0 0 0 1px var(--bot-edge)!important;
+}
+html body.split-mode #basis-pane .bp-board > .bp-card[data-tone]:not([data-rank="unknown"]) .bp-level{
+  border-color:var(--bot-edge)!important;
+  color:var(--bot-ink)!important;
+}
+
+/* Occupy the existing description line. The real text keeps its measured
+   height, so no space is added when the warning comes and goes. */
+#bot-filter-summary[data-bot-feed-snapshot]{position:relative;color:transparent!important}
+#bot-filter-summary[data-bot-feed-snapshot]::after{
+  position:absolute;inset:0;content:attr(data-bot-feed-snapshot) " · 重新校验中";
+  color:#9b460b;background:#fff5df;border-radius:4px;box-sizing:border-box;padding-inline:5px;
+  font-weight:650;overflow:hidden;pointer-events:none;
+}
+.feed-pane-title[data-bot-feed-snapshot]::after{
+  content:attr(data-bot-feed-snapshot);margin-left:8px;color:#9b460b;
+  font:600 12px/1.4 system-ui,sans-serif;white-space:nowrap
+}
+#message-detail[data-expired-at] .detail-toolbar strong{font-size:0}
+#message-detail[data-expired-at] .detail-toolbar strong::before{content:"已过期 · 历史快照";font:600 13px/1.4 system-ui;color:#9b460b}
+.bp-policy-status[data-expired]{color:#9b460b!important;background:#fff5df;font-weight:650;border-radius:4px}
+@media (min-width:901px){
+  .bp-policy[data-expired]{width:min(100%,var(--snapshot-width))}
+  .bp-policy-status[data-expired]{flex:1 1 80px;line-height:1.4}
+}
+.bp-card[data-expired-snapshot] .bp-age{color:#994306!important;font-weight:650}
+.bp-card[data-expired-snapshot] .bp-age::before{background:#bd570f!important}
+#pinned[data-history-snapshot] .message-head time::after{content:" · 已过期";color:#994306;font-weight:600}
+@media (forced-colors:active){
+  #bot-filter-summary[data-bot-feed-snapshot]::after{background:Canvas;color:CanvasText}
+  #basis-pane .bp-board>.bp-card{outline:1px solid CanvasText;outline-offset:-2px}
+}
+
+/* The trigger stays in the original toolbar. Only the settings dialog grows. */
+#bot-rank-tones{width:min(462px,calc(100% - 20px));max-height:calc(100dvh - 24px);box-sizing:border-box;overscroll-behavior:contain}
+#bot-rank-tones .rank-tones-head{position:sticky;top:-16px;background:#fff;padding:8px 0;z-index:1}
+#bot-rank-tones .rank-tones-head h2{font-size:19px;color:#172a40}
+#bot-rank-tones p{font-size:13px;margin:5px 0 10px}
+#bot-rank-tones [hidden]{display:none!important}
+#bot-rank-tones .tone-volume{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600}
+#bot-rank-tones .tone-volume input,#bot-rank-tones .tone-clip-edit input[type=range]{padding:0;border:0;flex:1;margin:0;accent-color:#0c68cf}
+#bot-rank-tones .tone-volume output{width:4ch;text-align:right;color:#155c9b;font-variant-numeric:tabular-nums}
+#bot-rank-tones .tone-actions,#bot-rank-tones .tone-custom{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:7px}
+#bot-rank-tones .tone-actions button{flex:1;padding-inline:6px;background:#f6faff}
+#bot-rank-tones .tone-actions button:first-child{background:#e7f2ff;border-color:#bfdafe}
+#bot-rank-tones .tone-actions button[aria-pressed=true]{background:#075ebc;color:white}
+#bot-rank-tones .rank-tones-status{min-height:22px;color:#1862a5;font-size:13px;margin:5px 0;overflow-wrap:anywhere}
+#bot-rank-tones .rank-tones-row{grid-template-columns:68px minmax(0,1fr) 58px;gap:8px;padding:6px 0;min-height:40px}
+#bot-rank-tones .rank-tones-row:has(.rank-tones-remove){grid-template-columns:68px minmax(0,1fr) 58px 36px}
+#bot-rank-tones .rank-tones-row label{border:2px solid currentColor;border-radius:7px;padding:5px 2px;text-align:center;font:700 14px/1.25 Consolas,monospace}
+#bot-rank-tones .rank-tones-row select{width:100%;text-overflow:ellipsis}
+#bot-rank-tones [data-band="R0"] label{border-color:#64748b;color:#475569}
+#bot-rank-tones [data-band="R1"] label{border-color:#007f90;color:#006574}
+#bot-rank-tones [data-band="R2"] label{border-color:#2563eb;color:#1e52bc}
+#bot-rank-tones [data-band="R3"] label{border-color:#7c3aed;color:#6d28d9}
+#bot-rank-tones [data-band="band4"] label{border-color:#b78100;color:#805900}
+#bot-rank-tones [data-band="band6"] label{border-color:#db580b;color:#ab400a}
+#bot-rank-tones [data-band="band10"] label{border-color:#ce1953;color:#ac1243}
+#bot-rank-tones .tone-custom select{flex:1;width:0}
+#bot-rank-tones .tone-custom button{color:#a52b43}
+#bot-rank-tones .tone-clip-edit{padding:10px;margin-top:10px;border-radius:9px;border:1px solid #cbdff5;background:#f5f9ff;font-size:13px}
+#bot-rank-tones .tone-clip-edit input{display:block;width:100%;margin-bottom:6px}
+#bot-rank-tones .rank-tones-add{margin:10px 0}
+#bot-rank-tones button{cursor:pointer}
+#bot-rank-tones button:hover{border-color:#538bcd}
+@media(max-width:420px){
+  #bot-rank-tones{padding:10px}
+  #bot-rank-tones .rank-tones-head{top:-10px;padding:4px 0}
+  #bot-rank-tones .tone-actions{gap:5px}
+  #bot-rank-tones .tone-actions button{font-size:14px;padding-inline:3px}
+  #bot-rank-tones .rank-tones-row{grid-template-columns:58px minmax(0,1fr) 51px;gap:5px}
+  #bot-rank-tones .rank-tones-row:has(.rank-tones-remove){grid-template-columns:58px minmax(0,1fr) 51px 33px}
+  #bot-rank-tones .rank-tones-row button{padding-inline:2px}
+  #bot-rank-tones .rank-tones-row select{padding-inline:5px}
+}

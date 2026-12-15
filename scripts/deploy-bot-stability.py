@@ -24,8 +24,9 @@ LOCKS = ("/run/lock/funding-radar-web-deploy.lock", "/var/lib/funding-radar-stor
 SERVICES = ("nginx", "robot-push", "radar-webpush-test", "basispulse", "radar-alarms")
 ENTRIES = {"bot": "robot-push/index.html", "pwa": "push-test/index.html"}
 ASSET = re.compile(r"(?:(?:assets/nav-speed|performance-20261017)/bot-entry-runtime|"
-                   r"robot-push/(?:feed-layout|mobile-scroll|policy-refresh|feed-policy|card-policy))"
-                   r"-stable-([a-f0-9]{16})\.js")
+                   r"robot-push/(?:feed-layout|mobile-scroll|policy-refresh|feed-policy|card-policy|"
+                   r"pin-history|bot-tone-studio|rank-tones|bot-audio|bot-reader))"
+                   r"-stable-([a-f0-9]{16})\.(js|css)")
 
 
 def require(condition, description):
@@ -95,7 +96,7 @@ def check_services():
 
 
 def validate(stage, plan, old):
-    require(set(plan["entries"]) == set(ENTRIES) and len(plan["assets"]) == 7, "Incorrect scope")
+    require(set(plan["entries"]) == set(ENTRIES) and len(plan["assets"]) == 12, "Incorrect scope")
     for url, sha in plan["dependencies"].items():
         require(digest(plain(old / relative(url))) == sha, "Dependency drift: " + url)
     for kind, path in ENTRIES.items():
@@ -113,7 +114,8 @@ def validate(stage, plan, old):
     for url, sha in plan["assets"].items():
         name = relative(url)
         match = ASSET.fullmatch(name)
-        require(match and sha.startswith(match[1]) and
+        require(match and (match[2] == 'css') == name.startswith('robot-push/bot-reader-stable-')
+                and sha.startswith(match[1]) and
                 digest(plain(stage / "radar" / name)) == sha, "Invalid artifact: " + name)
         dst = old / name
         require(dst.parent.resolve() == dst.parent and not dst.is_symlink(), "Unsafe destination")
@@ -160,7 +162,7 @@ def undo(old, new, backup, plan):
 def publish(stage, source, previous, action):
     require(re.fullmatch("[0-9a-f]{40}", source) and
             re.fullmatch("[a-zA-Z0-9_-]+", previous), "Expected commit and release basename")
-    tag = "20261215-bot-stable-" + source[:12]
+    tag = "20261215-bot-recovery-" + source[:12]
     old = ROOT / "releases" / previous
     new = ROOT / "releases" / tag
     backup = ROOT / "backups" / tag

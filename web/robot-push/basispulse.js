@@ -26,6 +26,7 @@ let lastValuesAt=-Infinity;
 const time = value => { const d = new Date(value); return Number.isFinite(+d) ? d.toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '—'; };
 function duration(value, now) { const n=Math.max(0,Math.floor((now-Date.parse(value))/1000)); return Number.isFinite(n) ? n>=3600?`${Math.floor(n/3600)}h ${Math.floor(n%3600/60)}m`:n>=60?`${Math.floor(n/60)}m ${n%60}s`:`${n}s` : '—'; }
 function render(zoneChanged=false) {
+  if(cardPolicy.showSnapshot?.(zoneChanged))return;
   const deferStructure=!zoneChanged && mobileScrollGate.defer(render);
   return preserveCardViewport(board,()=>renderCards(deferStructure),{waiting:cardPolicy.waiting?.(),reset:zoneChanged});
 }

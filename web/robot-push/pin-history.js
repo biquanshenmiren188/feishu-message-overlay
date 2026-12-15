@@ -2,6 +2,7 @@ import {safeUrl} from './feed-color.js?v=20261028-feed1';
 import {isStockZone,stockGroupMatches,zoneMessage,zoneMessages} from './feed-zone.js';
 import {filterBotMessage} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken as token} from './bot-filters.js';
+import {retryable,SNAPSHOT_TTL,snapshotLabel} from './policy-refresh.js';
 
 export function historyRows(data){
  if(!data||!Array.isArray(data.messages)||data.messages.length>5)throw Error('置顶历史格式无效');
@@ -38,7 +39,7 @@ export function visiblePins(current,rows,filters,stockGroupId){
 }
 export function createPinHistory({element,renderCard,onLayout=()=>{}}){
  let current=null,rows=[],identity=token(),epoch=0,controller=null,signature='',lastFetch=0,retry=null,following=true,resizing=false,lastHeight=0;
- let stockGroupId='';
+ let stockGroupId='',historyAt=null,historyDeadline;
  // Two real scroll viewports: ordinary rows must never pass behind the pin.
  const board=element.parentElement;
  if(board?.id==='board')board.before(element);
@@ -65,27 +66,49 @@ export function createPinHistory({element,renderCard,onLayout=()=>{}}){
   if(saved){const node=[...element.children].find(n=>n.dataset.id===saved.id);if(node)element.scrollTop+=node.getBoundingClientRect().top-element.getBoundingClientRect().top-saved.offset;else element.scrollTop=element.scrollHeight;}
   else element.scrollTop=element.scrollHeight;
  }
- function clear(){epoch++;controller?.abort();controller=null;clearTimeout(retry);retry=null;rows=[];render();}
+ function forgetHistory(){
+  clearTimeout(historyDeadline);historyAt=null;
+  delete element.dataset.historySnapshot;
+  rows=[];render();
+ }
+ function retireHistory(){
+  if(historyAt===null)return;
+  const remaining=historyAt+SNAPSHOT_TTL-Date.now();
+  if(remaining<=0)forgetHistory();
+  else{clearTimeout(historyDeadline);historyDeadline=setTimeout(retireHistory,remaining);}
+ }
+ function clear(){epoch++;controller?.abort();controller=null;clearTimeout(retry);retry=null;forgetHistory();}
  function check(){const next=token();if(identity!==next){identity=next;current=null;clear();lastFetch=0;}return next;}
  async function refresh(){
   const auth=check();if(controller||document.hidden)return;
   clearTimeout(retry);retry=null;
   const own=++epoch;controller=new AbortController();const abort=controller;lastFetch=Date.now();
   const timer=setTimeout(()=>abort.abort(),8000);
+  let status=0;
   try{
    const response=await fetch('/radar/push-test/api/pinned-history',{headers:auth?{Authorization:'Bearer '+auth}:{},cache:'no-store',redirect:'error',signal:abort.signal});
+   status=response.status;
    if(!response.ok)throw Error('history_unavailable');const data=await response.json(),result=historyRows(data);
    if(own!==epoch||token()!==auth)return;
    // This endpoint applies the account policy itself. The ordinary feed can
    // advance (or temporarily await its own policy) without invalidating history.
+   historyAt=Date.now();retireHistory();delete element.dataset.historySnapshot;
    rows=result;render();element.removeAttribute('data-history-error');
    element.title='向上滚动查看最近5条置顶消息（含当前）；历史不会补发或响铃';
-  }catch{if(own===epoch){rows=[];render();element.dataset.historyError='true';element.title='置顶历史暂时无法读取，将自动重试；当前置顶不受影响';retry=setTimeout(()=>void refresh(),1000);}}
+  }catch{if(own===epoch){
+   if(token()!==auth){check();return;}
+   if((retryable(status)||abort.signal.aborted)&&historyAt!==null&&rows.length&&Date.now()-historyAt<SNAPSHOT_TTL){
+    element.dataset.historySnapshot=snapshotLabel(historyAt);
+   }else forgetHistory();
+   element.dataset.historyError='true';
+   element.title=element.dataset.historySnapshot||'置顶历史暂时无法读取，将自动重试；当前置顶不受影响';
+   retry=setTimeout(()=>void refresh(),1000);
+  }}
   finally{clearTimeout(timer);if(own===epoch)controller=null;}
  }
  element.addEventListener('scroll',()=>{if(!resizing)following=element.scrollHeight-element.clientHeight-element.scrollTop<=2;},{passive:true});
  window.addEventListener('resize',()=>{resizing=true;requestAnimationFrame(()=>{size();resizing=false;});});
- const wake=()=>{check();if(Date.now()-lastFetch>=3000)void refresh();};
+ const wake=()=>{check();retireHistory();if(Date.now()-lastFetch>=3000)void refresh();};
  element.addEventListener('wheel',event=>{if(!event.ctrlKey&&!event.metaKey)event.stopPropagation();},{passive:true});
  for(const name of ['touchstart','touchmove','touchend','touchcancel'])element.addEventListener(name,event=>event.stopPropagation(),{passive:true});
  element.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','PageUp','PageDown','Home','End'].includes(event.key))return;event.stopPropagation();if(event.target!==element)return;event.preventDefault();const steps={ArrowUp:-40,ArrowDown:40,PageUp:-element.clientHeight,PageDown:element.clientHeight};element.scrollTop=event.key==='Home'?0:event.key==='End'?element.scrollHeight:element.scrollTop+steps[event.key];});

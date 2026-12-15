@@ -16,6 +16,22 @@ RUNTIMES = {
     "bot": "e7e3a24ee2e11517135b48a600ab72e585c5a4b25a619d5935f94ec7610eefa4",
     "pwa": "96bb74262f5316527fb2ca8e9268d91c0ea66ba7c247d5c22b27b742c544ad25",
 }
+# The first rollout already contains the layout hooks. Re-point its imports
+# only; applying the original minified-runtime edits a second time is unsafe.
+STABLE_RUNTIMES = {
+    "bot": "311457b3d41a6fc6eefaa45f910a87901a9ee57a5858f708c420547fd5f9413f",
+    "pwa": "db7e89167af2a88f696aa875efb4b726491f7138e2e96dba98aa1bdfe626cde1",
+}
+STABLE_IMPORTS = {
+    "feed-layout.js": "feed-layout-stable-d79c558d45b53139.js",
+    "mobile-scroll.js": "mobile-scroll-stable-dde58b8cf5644925.js",
+    "feed-policy.js": "feed-policy-stable-6697119ac1784901.js",
+    "card-policy.js": "card-policy-stable-43c0e41d1866b761.js",
+}
+EXTRA_IMPORTS = {
+    "pin-history.js": "pin-history-ss-08ad0b5bc00a329a.js",
+    "bot-audio.js": "bot-audio-ss-15d6627515f23677.js",
+}
 # Bind to the same modules as the active three-zone runtime. In particular a
 # second instance of bot-filters.js would have its own cache and event queue.
 DEPENDENCIES = {
@@ -110,17 +126,21 @@ def build(inputs, output):
         urls[name] = PUBLIC + deployed
         plan["dependencies"][urls[name]] = digest
 
-    def asset(name, raw, directory=PUBLIC):
+    def asset(name, raw, directory=PUBLIC, suffix=".js"):
         digest = sha(raw)
-        url = directory + name + "-stable-" + digest[:16] + ".js"
+        url = directory + name + "-stable-" + digest[:16] + suffix
         dest = output / url.lstrip("/")
         dest.parent.mkdir(exist_ok=True, parents=True)
         dest.write_bytes(raw)
         plan["assets"][url] = digest
         return url
 
-    for filename in ("policy-refresh.js", "feed-layout.js", "mobile-scroll.js", "feed-policy.js", "card-policy.js"):
+    urls["bot-reader.css"] = asset("bot-reader", (SOURCE/"bot-reader.css").read_bytes(), suffix=".css")
+    for filename in ("policy-refresh.js", "feed-layout.js", "mobile-scroll.js", "feed-policy.js", "card-policy.js",
+                     "pin-history.js", "bot-tone-studio.js", "rank-tones.js", "bot-audio.js"):
         src = (SOURCE/filename).read_text(encoding="utf-8")
+        if filename == "card-policy.js":
+            src = replace(src, [(PUBLIC+"bot-reader.css", urls["bot-reader.css"])])
         for old, url in urls.items():
             src = re.sub(r"(['\"])\./" + re.escape(old) + r"(?:\?[^'\"]*)?\1", lambda m: m[1]+url+m[1], src)
         urls[filename] = asset(Path(filename).stem, src.encode())
@@ -132,9 +152,19 @@ def build(inputs, output):
         if '..' in PurePosixPath(old).parts:
             raise ValueError(old)
         runtime = (inputs/old.removeprefix("/radar/")).read_bytes()
-        if sha(runtime) != RUNTIMES[kind] or html.count(old.encode()) != (2 if kind == "bot" else 1):
+        if html.count(old.encode()) != (2 if kind == "bot" else 1):
             raise ValueError("Unreviewed runtime " + old)
-        new = patch_runtime(kind, runtime.decode(), urls)
+        if sha(runtime) == STABLE_RUNTIMES[kind]:
+            new = replace(runtime.decode(), [(PUBLIC + filename, urls[key])
+                                             for key, filename in STABLE_IMPORTS.items()])
+        elif sha(runtime) == RUNTIMES[kind]:
+            new = patch_runtime(kind, runtime.decode(), urls)
+        else:
+            raise ValueError("Unreviewed runtime " + old)
+        declaration, policy = (("function ze(zoneChanged=false){", "bt") if kind == "bot" else
+                               ("function Nt(zoneChanged=false){", "__cardPolicy"))
+        new = replace(new, [(PUBLIC+filename, urls[key]) for key, filename in EXTRA_IMPORTS.items()] +
+                      [(declaration, declaration+"if("+policy+".showSnapshot(zoneChanged))return;")])
         url = asset("bot-entry-runtime", new.encode(), old.rsplit('/',1)[0]+'/')
         page = html.replace(old.encode(), url.encode())
         dest = output / "radar" / rel

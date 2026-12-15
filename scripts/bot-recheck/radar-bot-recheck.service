@@ -1,0 +1,41 @@
+[Unit]
+Description=BOT read-only rule recheck
+After=network.target radar-webpush-test.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/radar-bot-recheck
+Environment=PYTHONPATH=/opt/radar-bot-recheck/websockets-16.0-py3-none-any.whl
+ExecStart=/usr/bin/python3 -B -S /opt/radar-bot-recheck/rule_recheck.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+InaccessiblePaths=-/opt/radar-webpush-test -/opt/funding-radar-web -/var/lib
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+LimitCORE=0
+LimitNOFILE=224
+MemoryMax=96M
+TasksMax=32
+UMask=0077
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

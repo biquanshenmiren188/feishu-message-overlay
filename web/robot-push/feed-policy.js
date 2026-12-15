@@ -2,7 +2,7 @@ import {FeedStore} from './feed-color.js?v=20261028-feed1';
 import {isSSZone,isStockZone,ordinarySoundRanks,PinSoundTracker,stockGroupMatches,validGroupId,zoneMessage} from './feed-zone.js';
 import {filterBotMessage,filterActive,matchesSignal} from './feed-filters.js';
 import {getBotFilters,botFiltersReady,botProfileToken} from './bot-filters.js';
-import {createPolicyRefresh, DECISION_TTL} from './policy-refresh.js';
+import {createPolicyRefresh, DECISION_TTL, snapshotLabel} from './policy-refresh.js';
 export {DECISION_TTL};
 export function fingerprintText(message){
   const fields=['id','title','body','sentAt'].map(key=>message?.[key]);
@@ -140,12 +140,42 @@ export class FeedPolicyState {
 
 export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const state=new FeedPolicyState();
-  let lastProjection='', outage=false, resetPosition=false;
+  let lastProjection='', outage=false, resetPosition=false, displayed=null, markedAt=null;
   const token=()=>publicOnly?'':botProfileToken();
+  function markSnapshot(at){
+    if(at===markedAt)return;
+    markedAt=at;
+    const heading=document.querySelector?.(isStockZone()?'.feed-pane-title':'#bot-filter-summary');
+    const label=at!==null?snapshotLabel(at):'';
+    for(const el of document.querySelectorAll?.('[data-bot-feed-snapshot]')||[]){
+      if(el===heading&&label)continue;
+      delete el.dataset.botFeedSnapshot;
+      el.removeAttribute('aria-label');
+    }
+    if(heading&&label&&heading.dataset.botFeedSnapshot!==label){
+      heading.dataset.botFeedSnapshot=label;
+      heading.setAttribute('aria-label',label+'，仅保留已显示的消息，正在重新校验');
+    }
+    const detail=document.querySelector?.('#message-detail');
+    if(detail){
+      if(label)detail.dataset.expiredAt=label;
+      else delete detail.dataset.expiredAt;
+    }
+  }
   function publish(zoneChanged=false){
-    const now=Date.now(),projection=state.project(now),audible=state.takeAudible(now);
-    const waiting=!!state.token&&(outage||!!state.data&&now-state.receivedAt>=DECISION_TTL);
-    if(waiting)state.pendingSound.clear();
+    const now=Date.now();
+    if(zoneChanged||resetPosition)displayed=null;
+    const unavailable=!!state.token&&(outage||!!state.data&&now-state.receivedAt>=DECISION_TTL);
+    const at=unavailable&&displayed?rules.snapshotAt(now):null;
+    // Hold the old projection verbatim. Re-projecting the mutable source
+    // would let same-ID edits or new rows inherit an expired decision.
+    const projection=at!==null?displayed:state.project(now);
+    if(!unavailable&&state.data)displayed=projection.messages.length||projection.pinned?projection:null;
+    else if(at===null)displayed=null;
+    const waiting=unavailable&&at===null;
+    if(unavailable)state.pendingSound.clear();
+    const audible=unavailable?[]:state.takeAudible(now);
+    markSnapshot(at);
     const key=JSON.stringify([projection,waiting]);
     const changed=zoneChanged||resetPosition||key!==lastProjection||audible.length>0;
     const info={audible,emptyMessage:state.emptyMessage(now),zoneChanged,waiting,resetPosition};
@@ -157,6 +187,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
   const rules=createPolicyRefresh({
     channel:'feed',token,endpoint:auth=>auth?'message-decisions':null,
     reset(auth){
+      displayed=null;
       resetPosition=true;
       outage=false;
       state.reset(auth);
@@ -164,6 +195,7 @@ export function createFeedPolicy(onChange,{publicOnly=false}={}){
     },
     accept(data,now){state.accept(data,now);outage=false;},
     unavailable(_status,transient){
+      if(!transient)displayed=null;
       state.invalidate();
       outage=transient;
       resetPosition=!transient;
