@@ -1,5 +1,7 @@
 # BOT 断线恢复、等级边框和提示音
 
+2026-12-16 的网页和 Windows 小窗版本、折叠屏验收和回退方法见[桌面小窗与 iPhone Duo 更新记录](BOT-DESKTOP-DUO-20261216.md)。下方保留 12 月 15 日各版的发布记录。
+
 ## 22:41 正式版与阅读位置复核
 
 2026-12-15 22:41:43（UTC+8）已发布 `20261215-bot-recovery-121f12dd9fea`。[本次代码](https://github.com/biquanshenmiren188/feishu-message-overlay/commit/121f12dd9fea8c79e20ffa8147c2219ecbc069b6)包含下方 22:04 版的功能，补充了置顶区和消息区同时更新时的定位处理。此次仅发布网页，继续使用 22:04 上线的备用服务。
