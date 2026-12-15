@@ -2,31 +2,66 @@
 import {openCardManager} from './card-manager.js?v=20261028-feed1';
 import {paintCardOI} from './card-oi.js?v=20261028-2';
 import {botProfileToken as token} from './bot-filters.js';
+import {createPolicyRefresh,DECISION_TTL,snapshotLabel} from './policy-refresh.js';
+
+// Keep the grid/list article and stable metric nodes mounted. Controls close
+// over the exact quote (copy payload, window and links), so always install
+// their new handlers even when their labels happen to be identical.
+function updateCard(previous,next){
+  function reconcile(old,node){
+    if(old.nodeName!==node.nodeName||node.nodeName==='FOOTER'||node.nodeName==='BUTTON'){
+      old.replaceWith(node);return;
+    }
+    if(node.nodeType===3){if(old.data!==node.data)old.data=node.data;return;}
+    if(node.nodeType!==1)return;
+    for(const name of old.getAttributeNames())if(!node.hasAttribute(name))old.removeAttribute(name);
+    for(const {name,value} of node.attributes)if(old.getAttribute(name)!==value)old.setAttribute(name,value);
+    const children=[...node.childNodes];
+    for(const [i,child] of children.entries()){
+      if(old.childNodes[i])reconcile(old.childNodes[i],child);
+      else old.append(child);
+    }
+    while(old.childNodes.length>children.length)old.lastChild.remove();
+  }
+  reconcile(previous.card,next.card);
+  next.card=previous.card;
+  next.age=next.card.querySelector('.bp-age');
+}
 export class CardPolicyState {
   constructor(){this.reset('');}
-  reset(token){this.token=token;this.data=null;this.receivedAt=0;this.error='';this.access='unknown';}
+  reset(token){this.token=token;this.error='';this.denied();}
   accept(data,now){
     if(!data||!Number.isInteger(data.revision)||typeof data.cardsEnabled!=='boolean'||!data.decisions||typeof data.decisions!=='object'||Array.isArray(data.decisions)||Object.values(data.decisions).some(v=>!['hide','allow'].includes(v)))throw Error('规则响应无效');
-    this.data=data;this.receivedAt=now;this.error='';this.access='profile';
+    this.data=data;this.receivedAt=now;this.error='';this.access='profile';this.retained=null;
   }
-  denied(){this.data=null;this.receivedAt=0;this.access='unknown';}
-  canManage(now){return !!this.token&&this.access==='profile'&&!!this.data&&now-this.receivedAt<10000;}
+  denied(){this.data=null;this.receivedAt=0;this.access='unknown';this.retained=null;}
+  retrying(rows){
+    // Normal decisions are keyed by pair. During a retry limit a prior
+    // allow to the same occurrence as well, not a new span of that pair.
+    this.retained??=new Map(rows.map(({data})=>[data.id,data.pair||data.id]));
+  }
+  canManage(now){return !!this.token&&this.access==='profile'&&!!this.data&&now-this.receivedAt<DECISION_TTL;}
   outcome(card,now){
     if(!this.token)return 'public';
-    if(!this.data||now-this.receivedAt>=10000)return 'pending';
+    if(!this.data||now-this.receivedAt>=DECISION_TTL)return 'pending';
     if(!this.data.cardsEnabled)return 'hide';
-    return this.data.decisions[card.pair||card.id]||'pending';
+    const key=card.pair||card.id,decision=this.data.decisions[key];
+    if(decision==='allow'&&this.retained&&this.retained.get(card.id)!==key)return 'pending';
+    return decision||'pending';
   }
   visible(card,now){return ['public','allow'].includes(this.outcome(card,now));}
   emptyMessage(cards,now){
     if(!this.token||cards.some(c=>this.visible(c,now)))return '';
-    if(!this.data||now-this.receivedAt>=10000||cards.some(c=>this.outcome(c,now)==='pending'))return '等待卡片规则校验后显示';
+    if(!this.data||now-this.receivedAt>=DECISION_TTL||cards.some(c=>this.outcome(c,now)==='pending'))return '等待卡片规则校验后显示';
     if(!this.data.cardsEnabled)return '行情卡片接收已关闭，可在“卡片规则”恢复';
     return cards.length?'当前卡片均已被规则屏蔽':'';
   }
 }
 
 export function createCardPolicy(toolbar,render,{renderCard,preserveViewport=(_board,commit)=>commit()}={}){
+  const readerCss=document.createElement('link');
+  readerCss.rel='stylesheet';readerCss.href='/radar/robot-push/bot-reader.css';
+  document.head.append(readerCss);
   const css=document.createElement('link');css.rel='stylesheet';css.href='/radar/robot-push/card-policy.css?v=20261206-blocked';document.head.append(css);
   const state=new CardPolicyState(),status=document.createElement('span'),group=document.createElement('div'),link=document.createElement('a');
   group.className='bp-policy';status.className='bp-policy-status';status.setAttribute('role','status');
@@ -35,8 +70,80 @@ export function createCardPolicy(toolbar,render,{renderCard,preserveViewport=(_b
   link.textContent='卡片规则';link.href=settings+'?channel=cards';link.className='bp-policy-link';
   const blockedButton=document.createElement('button');blockedButton.type='button';blockedButton.className='bp-blocked-button';blockedButton.textContent='已屏蔽 0 张';blockedButton.hidden=true;blockedButton.setAttribute('aria-haspopup','dialog');
   link.target='_blank';link.rel='noopener';group.append(status,blockedButton,link);toolbar.append(group);
-  let busy=false,identity='',controller=null,identityRevision=0,latestRows=[],preview=null;
-  function syncIdentity(){const next=token();if(next!==identity){identity=next;identityRevision++;controller?.abort();state.reset(next);latestRows=[];if(preview){preview.list.replaceChildren();preview.dialog.close();}}return next;}
+  let latestRows=[],preview=null,waiting=false,canRetain=false,showing=false;
+  function clearSnapshot(){
+    if(!showing)return;
+    showing=false;
+    delete status.dataset.expired;
+    group.style.removeProperty('--snapshot-width');
+    delete group.dataset.expired;
+    status.removeAttribute('title');
+    for(const card of document.querySelectorAll('.bp-board > [data-expired-snapshot]')){
+      delete card.dataset.expiredSnapshot;
+    }
+  }
+  // Leave existing, already-rendered nodes (and the actions bound to those
+  // exact values) in place. Never render a newer quote under expired rules.
+  function showSnapshot(zoneChanged=false){
+    syncIdentity();
+    if(zoneChanged)canRetain=false;
+    const at=canRetain?rules.snapshotAt():null;
+    if(at===null){
+      if(showing)document.querySelector('dialog.bp-dialog[open]')?.close();
+      clearSnapshot();return false;
+    }
+    if(showing)return true;
+    const cards=document.querySelectorAll('.bp-board > .bp-card');
+    if(!cards.length){canRetain=false;return false;}
+    showing=true;
+    const label=snapshotLabel(at);
+    group.style.setProperty('--snapshot-width',group.getBoundingClientRect().width+'px');
+    group.dataset.expired='true';
+    status.textContent=label;status.dataset.expired='true';
+    status.title='快照时间为 UTC+8，正在重新校验。操作使用快照中的数据。';
+    const count=toolbar.querySelector('.bp-count');
+    if(count){
+      count.textContent='— ACTIVE';count.dataset.connected='false';
+      count.title=label;count.setAttribute('aria-label',label);
+    }
+    blockedButton.disabled=true;blockedButton.textContent='已屏蔽 — 张';
+    if(preview)preview.dialog.close();
+    blockedButton.title='等待本方案规则校验后查看';
+    for(const card of cards){
+      card.dataset.expiredSnapshot=label;
+      card.classList.add('bp-expired');card.dataset.state='expired';
+      const age=card.querySelector('.bp-age');
+      if(age)age.textContent='已过期';
+    }
+    return true;
+  }
+  const rules=createPolicyRefresh({
+    channel:'cards',token,endpoint:auth=>auth?'card-decisions':'card-oi',
+    reset(auth){
+      canRetain=false;clearSnapshot();
+      waiting=false;
+      state.reset(auth);
+      latestRows=[];
+      if(preview){preview.list.replaceChildren();preview.dialog.close();}
+      document.querySelector('dialog.bp-dialog[open]')?.close();
+    },
+    accept(data,now,auth){
+      state.accept(auth?data:{revision:0,cardsEnabled:true,decisions:{},oi:data.oi},now);
+      clearSnapshot();
+      waiting=false;
+    },
+    retrying(){if(state.token)state.retrying(latestRows);},
+    unavailable(status,transient){
+      if(!transient){canRetain=false;clearSnapshot();}
+      waiting=transient&&!!state.token;
+      state.error=status===401?'连接已失效，请重新连接推送码':status===403?'当前推送码无权读取此方案，请重新连接':'规则同步失败，正在重试';
+      state.denied();
+      if(preview){preview.list.replaceChildren();preview.nodes.clear();}
+      if(!transient||!canRetain||rules.snapshotAt()===null)document.querySelector('dialog.bp-dialog[open]')?.close();
+    },
+    publish:()=>render()
+  });
+  function syncIdentity(){rules.sync();}
   function updatePreview(now){
     if(!preview)return;
     if(!state.canManage(now)){preview.list.replaceChildren();preview.nodes.clear();preview.message.textContent='规则尚未确认，请关闭后重试。';return;}
@@ -73,22 +180,15 @@ export function createCardPolicy(toolbar,render,{renderCard,preserveViewport=(_b
     dialog.addEventListener('close',()=>{preview=null;dialog.remove();if(!blockedButton.hidden)blockedButton.focus({preventScroll:true});});
     updatePreview(Date.now());dialog.showModal();close.focus({preventScroll:true});
   };
-  async function refresh(){
-    const auth=syncIdentity();if(busy||document.hidden)return;
-    const revision=identityRevision;busy=true;controller=new AbortController();const timer=setTimeout(()=>controller.abort(),7000);
-    try{
-      const res=await fetch('/radar/push-test/api/'+(auth?'card-decisions':'card-oi'),{headers:auth?{Authorization:'Bearer '+auth}:{},cache:'no-store',redirect:'error',signal:controller.signal});
-      if(auth!==token()||revision!==identityRevision)return;
-      if(!res.ok){state.error=res.status===401?'连接已失效，请重新连接推送码':res.status===403?'当前推送码无权读取此方案，请重新连接':'规则同步失败，正在重试';state.denied();return;}
-      const data=await res.json();if(auth===token()&&revision===identityRevision)state.accept(auth?data:{revision:0,cardsEnabled:true,decisions:{},oi:data.oi},Date.now());
-    }catch{if(auth===token()&&revision===identityRevision){state.error='规则同步失败，正在重试';state.denied();}}
-    finally{clearTimeout(timer);busy=false;render();}
-  }
   function summary(rows){
     syncIdentity();const now=Date.now(),blocked=rows.filter(c=>state.outcome(c.data,now)==='hide').length,pending=rows.filter(c=>state.outcome(c.data,now)==='pending').length;
+    canRetain=state.canManage(now)&&!!document.querySelector('.bp-board > .bp-card');
     const byId=new Map(rows.flatMap(c=>[[c.data.id,c.data],[c.data.pair||c.data.id,c.data]]));
     for(const card of document.querySelectorAll('.bp-card')){const data=byId.get(card.dataset.pair||card.dataset.id);if(data)paintCardOI(card,data,state,now);}
-    latestRows=rows;blockedButton.hidden=!state.token||!renderCard;blockedButton.disabled=!state.canManage(now);blockedButton.textContent=`已屏蔽 ${blocked} 张`;blockedButton.title=blockedButton.disabled?'等待本方案规则校验后查看':'查看被本方案屏蔽的卡片';updatePreview(now);
+    const unknown=!!state.token&&!state.canManage(now);
+    const count=toolbar.querySelector('.bp-count');
+    if(count&&unknown)count.textContent='— ACTIVE';
+    latestRows=rows;blockedButton.hidden=!state.token||!renderCard;blockedButton.disabled=!state.canManage(now);blockedButton.textContent=`已屏蔽 ${unknown?'—':blocked} 张`;blockedButton.title=blockedButton.disabled?'等待本方案规则校验后查看':'查看被本方案屏蔽的卡片';updatePreview(now);
     for(const b of document.querySelectorAll('.bp-manage-rules')){b.disabled=!state.canManage(now);b.title=b.disabled?'连接自己的推送码并读取规则后可管理本方案':b.getAttribute('aria-label');}
     status.textContent=!state.token?'公共浏览 · 连接自己的推送码后应用本方案规则':!state.data||now-state.receivedAt>=10000?(state.error||'正在同步本方案卡片规则…')+' · 暂停展示':!state.data.cardsEnabled?'本方案行情卡片已暂停':`本方案规则已接入${pending?' · 待校验 '+pending+' 张':''}${state.error?' · 同步重试中':''}`;
     const empty=document.querySelector('.bp-empty');
@@ -100,10 +200,10 @@ export function createCardPolicy(toolbar,render,{renderCard,preserveViewport=(_b
     paintCardOI(card,data,state,Date.now());
     if(card.querySelector('[data-action="manage-rules"]'))return;
     const coin=String(data.asset||'').split(':').at(-1).toUpperCase(),footer=card.querySelector('.bp-card-foot');if(!footer)return;
-    const b=document.createElement('button');b.type='button';b.textContent='管理';b.title='管理 '+coin+' 的三端规则';b.setAttribute('aria-label',b.title);b.dataset.action='manage-rules';b.className='bp-manage-rules';b.onclick=()=>openCardManager(coin,{onSaved:()=>{render();refresh();}});footer.insertBefore(b,footer.querySelector('.bp-radar'));
+    const b=document.createElement('button');b.type='button';b.textContent='管理';b.title='管理 '+coin+' 的三端规则';b.setAttribute('aria-label',b.title);b.dataset.action='manage-rules';b.className='bp-manage-rules';b.onclick=()=>openCardManager(coin);footer.insertBefore(b,footer.querySelector('.bp-radar'));
   }
-  const wake=()=>{syncIdentity();render();refresh();};
-  window.addEventListener('storage',wake);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake();});
-  syncIdentity();setTimeout(refresh,0);setInterval(refresh,3000);
-  return {visible:data=>{syncIdentity();return state.visible(data,Date.now());},decorate,summary};
+  return {
+    visible:data=>{syncIdentity();return state.visible(data,Date.now());},decorate,summary,updateCard,showSnapshot,
+    waiting:()=>{syncIdentity();return waiting||!!state.token&&!!state.data&&!state.canManage(Date.now());}
+  };
 }

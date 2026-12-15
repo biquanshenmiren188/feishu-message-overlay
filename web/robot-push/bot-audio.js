@@ -1,4 +1,5 @@
 import {chooseRankTone, mountRankTones, toneBuffer} from './rank-tones.js';
+import {withVolume} from './bot-tone-studio.js';
 
 export function audibleBuffer(context, freshMessages, ordinaryBuffer) {
   return toneBuffer(context, chooseRankTone(freshMessages), ordinaryBuffer);
@@ -31,13 +32,19 @@ export function mountBotSoundSettings(button, getContext, getOrdinaryBuffer, not
     }
     if (current !== request || document.hidden) return;
     const source = context.createBufferSource();
-    source.buffer = toneBuffer(context, tone, ordinary);
+    if(typeof tone==='object'&&tone?.samples){
+      const clipped=context.createBuffer(1,tone.samples.length,tone.rate);
+      clipped.getChannelData(0).set(tone.samples);
+      source.buffer=withVolume(context,clipped);
+    }else source.buffer = toneBuffer(context, tone, ordinary);
+    if(!source.buffer)throw Error('铃声暂不可用');
     source.connect(context.destination);
     source.onended = () => { source.disconnect(); if (playing === source) playing = null; };
     playing = source;
     source.start();
+    return source.buffer.duration;
   }
-  mountRankTones({button, preview});
+  mountRankTones({button, preview, stopPreview});
   document.getElementById('bot-rank-tones')?.addEventListener('close', stopPreview);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); });
   window.addEventListener('pagehide', () => {

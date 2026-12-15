@@ -197,7 +197,7 @@ public partial class MainWindow
         {
             var card=JsonSerializer.SerializeToElement(new{asset=fixture.Item1,strategy="FF",enteredAt=now.AddMinutes(-1),validUntil=now.AddSeconds(-1),v2Residual=new{level=0,bps=47},details=new{legs=new[]{new{exchange=fixture.Item2,symbol=fixture.Item3,spot=false,hours=4,rate=-.0065},new{exchange=fixture.Item4,symbol=fixture.Item5,spot=false,hours=4,rate=-.0058}}}});
             var view=opportunityBoard.Build(new OpportunityModel.Entry(card),now);gcExamples.Children.Add(view);
-            Check(((SolidColorBrush)view.BorderBrush).Color==(Color)ColorConverter.ConvertFromString("#8B95A5"),"GC never changes card outer border");
+            Check(((SolidColorBrush)view.BorderBrush).Color==(Color)ColorConverter.ConvertFromString("#64748B")&&view.BorderThickness==new Thickness(2),"GC keeps the R0 two-DIP outer border");
             var gcButton=Buttons(view).Single(b=>Equals(b.Content,"复制 GC"));
             Check(((SolidColorBrush)gcButton.BorderBrush).Color==(Color)ColorConverter.ConvertFromString("#008B6B"),"only both GC legs have green copy button border");
             gcButton.ApplyTemplate();

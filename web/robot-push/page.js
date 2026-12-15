@@ -1,4 +1,5 @@
 import {ordinaryViewportHeight} from './feed-viewport.js?v=20261113-six1';
+import {createFeedLayout} from './feed-layout.js';
 import {createEntryPosition} from './entry-position.js';
 import {createPinHistory} from './pin-history.js';
 import {subscribePush} from './push-subscription.js';
@@ -13,7 +14,8 @@ import {audibleBuffer,mountBotSoundSettings} from './bot-audio.js';
 const noticeUrl='./notice.wav?v=20261003m';
 const $=id=>document.getElementById(id),store=new FeedStore(),reader=new CarouselReader();
 const board=$('board'),feed=$('feed'),pin=$('pinned');let timer=null,poll=null,newCount=0,lastPinKey=null,lastWindowKey=null,manualHeld=false;
-const pinHistory=createPinHistory({element:pin,renderCard:message=>card(message,true),onLayout:()=>{const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;fitKey='';fitCards(true);if(atEnd){guardScroll();board.scrollTop=board.scrollHeight;}updateLatest();updateProgress();}});
+const feedLayout=createFeedLayout(board,feed,reader,$('empty'),guardScroll,()=>{updateLatest();updateProgress();});
+const pinHistory=createPinHistory({element:pin,resizePin:feedLayout.resizePin,renderCard:message=>card(message,true),onLayout:()=>{const atEnd=board.scrollHeight-board.clientHeight-board.scrollTop<=2;fitKey='';fitCards(true);if(atEnd){guardScroll();board.scrollTop=board.scrollHeight;}updateLatest();updateProgress();}});
 const demo=new URLSearchParams(location.search).get('mode')==='demo';
 let soundWanted=false,audio=null,primed=false,lastTone=-Infinity,toneRequests=0,audioBuffer=null,soundBusy=false,soundFailed=false;const activeSounds=new Set();const openedAt=Date.now();
 try{const p=JSON.parse(localStorage.getItem('robot-push-ui')||'{}');reader.configure(p.enabled!==false,p.seconds||5,Date.now());soundWanted=p.sound===true;}catch{}
@@ -131,6 +133,7 @@ let fitKey='',touchActive=false,touchSettling=false,touchQuiet=null,touchTravel=
 // read across the entire synchronous layout commit, including policy removal.
 function preserveReading(mutate){return preserveCardViewport(document.querySelector('#basis-pane .bp-board'),mutate);}
 function fitCards(force=false){
+ if(feedLayout.holding)return;
  if(mobileScrollGate.defer(fitCards,()=>fitCards(force)))return;
  if(touchActive||touchSettling||reader.paused&&!force||detailOpen)return;
  return preserveReading(()=>fitFeed(force));
@@ -173,39 +176,35 @@ function renderFeed(anchor){
  if(pinKey!==lastPinKey){layoutChanged=true;guardScroll();pinHistory.setCurrent(store.pinned);lastPinKey=pinKey;}
  if(key!==lastWindowKey){
   layoutChanged=true;guardScroll();
-  const byId=new Map(store.messages.map(m=>[m.id,m]));
-  feed.replaceChildren(...ids.map(id=>byId.get(id)).filter(Boolean).map(m=>card(m)));
+  feedLayout.draw(store.messages,card);
   lastWindowKey=key;fitCards(true);
-  if(anchor){const retained=[...feed.children].find(el=>el.dataset.id===anchor.id);if(retained)board.scrollTop=anchor.scroll+retained.getBoundingClientRect().top-anchor.top+anchor.delta;}else board.scrollTop=0;
+  if(anchor&&!feedLayout.holding){const retained=[...feed.children].find(el=>el.dataset.id===anchor.id);if(retained)board.scrollTop=anchor.scroll+retained.getBoundingClientRect().top-anchor.top+anchor.delta;}
  }
  for(const item of feed.children)item.dataset.reading=String(item.dataset.id===reader.current);
  $('empty').hidden=store.messages.length!==0||!!store.pinned;$('more').hidden=true;
- fitCards(layoutChanged);status();updateLatest();updateProgress();entryPosition.update();
+ fitCards(layoutChanged);feedLayout.restore();status();updateLatest();updateProgress();entryPosition.update();
 }
 function schedule(){
- clearTimeout(timer);timer=null;status();if(document.hidden||manualHeld||touchActive||touchSettling||detailOpen||railDrag)return;
+ clearTimeout(timer);timer=null;status();if(feedLayout.holding||document.hidden||manualHeld||touchActive||touchSettling||detailOpen||railDrag)return;
  const delay=reader.nextDelay(Date.now());if(delay===null)return;
  timer=setTimeout(()=>{const admitted=reader.tick(Date.now(),!document.hidden);render();if(admitted){const item=[...feed.children].find(el=>el.dataset.id===admitted);if(item){guardScroll();board.scrollTop+=item.getBoundingClientRect().top-board.getBoundingClientRect().top;}}updateLatest();updateProgress();schedule();},Math.max(1,delay));
 }
 const entryPosition=createEntryPosition({board,feed,busy:()=>touchActive||touchSettling||detailOpen||mobileScrollGate.active,
  prepare:()=>{reader.configure(reader.enabled,reader.seconds,Date.now());reader.show(reader.ids.at(-1));reader.focus(reader.ids.at(-1),Date.now());fitCards(true);guardScroll();},
  settled:()=>{lastTop=board.scrollTop;newCount=0;status();updateLatest();updateProgress();schedule();}});
-function accept(batch,{audible=[],emptyMessage='等待新的机器人消息',zoneChanged=false}={}){
+function accept(batch,{audible=[],emptyMessage='等待新的机器人消息',zoneChanged=false,waiting=false,resetPosition=false}={}){
  if(zoneChanged){
   clearTimeout(touchQuiet);touchActive=false;touchSettling=false;pendingTouchStep=0;deferredRefresh=false;
   detailOpen=null;$('detail-content').replaceChildren();$('message-detail').close();
  }
- return preserveReading(()=>acceptFeed(batch,{audible,emptyMessage,zoneChanged}));
+ return preserveReading(()=>acceptFeed(batch,{audible,emptyMessage,zoneChanged,waiting,resetPosition}));
 }
-function acceptFeed(batch,{audible,emptyMessage,zoneChanged}){
+function acceptFeed(batch,{audible,emptyMessage,zoneChanged,waiting,resetPosition}){
  $('empty').textContent=emptyMessage;
  alertNew(audible);if(!batch)return;
  const previous=new Set(store.messages.map(message=>message.id)),added=batch.messages.filter(message=>!previous.has(message.id)).map(message=>message.id);
  store.messages=batch.messages;store.pinned=batch.pinned;store.revision++;
- // Rule revocation takes effect even during touch inertia or an open detail.
- // Remove only disallowed DOM now; normal layout/scroll work keeps its gate.
- const allowed=new Set(store.messages.map(message=>message.id));
- for(const node of [...feed.children])if(!allowed.has(node.dataset.id))node.remove();
+ const allowed=feedLayout.stage(store.messages,{zoneChanged,waiting,resetPosition});
  pinHistory.setCurrent(store.pinned);
  if(detailOpen&&!allowed.has(detailOpen.focus)&&!pinHistory.contains(detailOpen.focus)){detailOpen=null;$('detail-content').replaceChildren();$('message-detail').close();}
  reader.synchronize(store.messages.map(message=>message.id),Date.now());
@@ -303,7 +302,7 @@ function updateLatest(){
  let reached=!latest;
  if(item){const br=board.getBoundingClientRect(),ir=item.getBoundingClientRect(),top=br.top+(getComputedStyle(pin).position==='sticky'?pin.offsetHeight:0),height=br.bottom-top;
   reached=ir.bottom<=br.bottom+1&&(ir.top>=top-1||ir.height>height);}
- entryPosition.setAtTail(reached);button.hidden=false;button.textContent='到最新';button.disabled=reached;button.setAttribute('aria-label',reached?'已到最新':'到最新');button.title=reached?'已到最新':'查看最新消息';
+ entryPosition.setAtTail(!!latest&&reached);button.hidden=false;button.textContent='到最新';button.disabled=reached;button.setAttribute('aria-label',reached?'已到最新':'到最新');button.title=reached?'已到最新':'查看最新消息';
 }
 $('new-messages').addEventListener('click',()=>{const id=reader.ids.at(-1);if(id){guardScroll();reader.configure(reader.enabled,reader.seconds,Date.now());reader.focus(id,Date.now());reader.show(id);render();if(board.dataset.fitStatus!=='fully-fitted')board.scrollTop=board.scrollHeight;}newCount=0;updateLatest();schedule();});
 board.addEventListener('scroll',updateLatest,{passive:true});
@@ -351,7 +350,7 @@ function refreshFeedConnection(){
 }
 document.addEventListener('visibilitychange',()=>{reader.setVisible(!document.hidden,Date.now(),firstVisible());if(document.hidden){stopSounds();clearTimeout(timer);clearTimeout(touchQuiet);timer=null;manualHeld=false;touchActive=false;touchSettling=false;pendingTouchStep=0;}else{render();schedule();}});
 mobile.addEventListener('change',queueResize);
-let resizeFrame=null;function queueResize(){if(resizeFrame!==null)return;resizeFrame=requestAnimationFrame(()=>{resizeFrame=null;const capacity=mobile.matches?5:3;if(reader.capacity!==capacity){reader.setCapacity(capacity,firstVisible());lastWindowKey=null;lastPinKey=null;render();schedule();}fitKey='';fitCards(true);updateLatest();updateProgress();});}
+let resizeFrame=null;function queueResize(){if(resizeFrame!==null)return;resizeFrame=requestAnimationFrame(()=>{resizeFrame=null;const capacity=mobile.matches?5:3;if(reader.capacity!==capacity){reader.setCapacity(capacity,firstVisible());lastWindowKey=null;lastPinKey=null;render();schedule();}fitKey='';fitCards(true);feedLayout.afterResize();updateLatest();updateProgress();});}
 window.addEventListener('resize',queueResize);window.visualViewport?.addEventListener('resize',queueResize);
 const feedPolicy=createFeedPolicy(accept,{publicOnly:demo});
 mountBotFilters(document.querySelector('.feed-pane-title'));

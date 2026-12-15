@@ -106,8 +106,27 @@ internal sealed class OpportunityBoard : DockPanel
     internal readonly OpportunityModel Model=new();
     internal DesktopRuleDecisions Rules=DesktopRuleDecisions.Empty;
     internal Func<object,Task<JsonElement>>? ManageRules;
+    private DateTimeOffset? heldAt;
+    private bool expired;
+    internal void Hold(DateTimeOffset? at,bool stale)
+    {
+        if(at==heldAt&&stale==expired)return;
+        heldAt=at;expired=stale;
+        lastAgeTick=-1;
+        if(at is null){lastRender=lastStates=null;return;}
+        ActiveCount=0;
+        UpdateToolbar();
+        heading.ToolTip=$"上次校验 {at.Value.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss} UTC+8";
+        foreach(var item in ages)
+            if(item.Label.TryGetTarget(out var label))
+            {
+                label.Text=StatusText(item.Entry,at.Value);
+                label.Foreground=Brush("#985300");
+            }
+    }
     internal void ResetIdentity()
     {
+        heldAt=null;expired=false;
         Model.Cards.Clear();Model.Sample=DateTimeOffset.MinValue;Model.Received=DateTimeOffset.MinValue;Model.Connected=false;Model.Complete=false;
         Rules=DesktopRuleDecisions.Empty;ManageRules=null;lastRender=null;lastStates=null;lastValues=DateTimeOffset.MinValue;ages.Clear();cards.ItemsSource=System.Array.Empty<object>();ActiveCount=0;VisibleCount=0;BlockedCount=0;IsShowingBlocked=false;
         UpdateToolbar();
@@ -144,7 +163,7 @@ internal sealed class OpportunityBoard : DockPanel
     private static readonly Brush SelectedModeInk=Brush("#125DAC"),OtherModeInk=Brush("#465666");
     private void UpdateToolbar()
     {
-        heading.Text=(IsSSZone?"SS 现货":"常规")+" · "+ActiveCount+" ACTIVE";
+        heading.Text=expired?$"已过期 · {heldAt?.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss}":heldAt is not null?"重新校验中":(IsSSZone?"SS 现货":"常规")+" · "+ActiveCount+" ACTIVE";
         cardMode.IsEnabled=IsListView;listMode.IsEnabled=!IsListView;
         cardMode.FontWeight=IsListView?FontWeights.Normal:FontWeights.Bold;cardMode.Foreground=IsListView?OtherModeInk:SelectedModeInk;
         listMode.FontWeight=IsListView?FontWeights.Bold:FontWeights.Normal;listMode.Foreground=IsListView?SelectedModeInk:OtherModeInk;
@@ -180,6 +199,9 @@ internal sealed class OpportunityBoard : DockPanel
     }
     internal OpportunityBoard()
     {
+        cards.PreviewMouseWheel+=(_,_)=>scrollGesture++;
+        cards.PreviewKeyDown+=(_,_)=>scrollGesture++;
+        cards.PreviewTouchDown+=(_,_)=>scrollGesture++;
         Margin=new Thickness(0);LastChildFill=true;
         var toolbar=new DockPanel{Height=ToolbarHeight,Background=Brush("#F6F8FA"),LastChildFill=false};
         heading.Margin=new Thickness(5,0,5,0);heading.VerticalAlignment=VerticalAlignment.Center;toolbar.Children.Add(heading);
@@ -206,15 +228,16 @@ internal sealed class OpportunityBoard : DockPanel
     private static Border Box(UIElement child,string background="#F8FAFB")=>new(){Child=child,Background=Brush(background),BorderBrush=Brush("#DCE3EA"),BorderThickness=new Thickness(.6),CornerRadius=new CornerRadius(4),Padding=new Thickness(7),Margin=new Thickness(0,0,0,7)};
     internal void Update(JsonElement? envelope,bool healthy,DateTimeOffset now,bool visible)
     {
+        if(heldAt.HasValue)return;
         Model.Ingest(envelope,healthy,now);
         Render(now,visible);
     }
     private void Render(DateTimeOffset now,bool visible,bool resetScroll=false)
     {
-        Model.Prune(now);
+        if(heldAt is {} frozen)now=frozen;else Model.Prune(now);
         var zone=Model.Cards.Values.Where(c=>string.Equals(OpportunityModel.Text(c.Data,"strategy").Trim(),"SS",StringComparison.OrdinalIgnoreCase)==IsSSZone).ToArray();
         bool Allowed(OpportunityModel.Entry c)=>Rules.ShowCard(OpportunityModel.Text(c.Data,"pair") is {Length:>0} pair?pair:OpportunityModel.Text(c.Data,"id"));
-        ActiveCount=zone.Count(c=>Allowed(c)&&Model.State(c,now)=="ACTIVE");
+        ActiveCount=heldAt.HasValue?0:zone.Count(c=>Allowed(c)&&Model.State(c,now)=="ACTIVE");
         var canReview=Rules!=DesktopRuleDecisions.Blocked&&Rules!=DesktopRuleDecisions.Empty;
         BlockedCount=canReview?zone.Count(c=>!Allowed(c)):0;
         if(!canReview)IsShowingBlocked=false;
@@ -244,12 +267,37 @@ internal sealed class OpportunityBoard : DockPanel
         if(signature==lastRender||(states==lastStates&&now-lastValues<TimeSpan.FromSeconds(10)))return;
         lastRender=signature;lastStates=states;lastValues=now;VisibleCount=ordered.Length;RenderCount++;ages.Clear();
         var scroller=FindScroll(cards);var offset=resetScroll?0:scroller?.VerticalOffset??0;
+        var anchor=offset>1&&scroller is not null?FirstVisible(scroller):null;
         cards.ItemsSource=ordered.Length>0?ordered.Select(entry=>(object)new OpportunityItem(this,entry,now)).ToArray():new object[]{empty};
         var revision=RenderCount;
-        if(scroller is not null)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{if(RenderCount==revision)scroller.ScrollToVerticalOffset(offset);}));
+        var gesture=scrollGesture;
+        if(scroller is not null)Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>
+        {
+            if(RenderCount!=revision||scrollGesture!=gesture)return;
+            if(anchor is {} saved)
+            {
+                var kept=cards.Items.OfType<OpportunityItem>().FirstOrDefault(item=>CardKey(item)==saved.key);
+                if(kept is not null&&cards.ItemContainerGenerator.ContainerFromItem(kept) is FrameworkElement el)
+                    offset=scroller.VerticalOffset+el.TranslatePoint(new Point(),scroller).Y-saved.y;
+            }
+            scroller.ScrollToVerticalOffset(Math.Max(0,offset));
+        }));
+    }
+    private int scrollGesture;
+    private static string CardKey(OpportunityItem item)=>OpportunityModel.Text(item.Entry.Data,"pair") is {Length:>0} pair?pair:OpportunityModel.Text(item.Entry.Data,"id");
+    private (string key,double y)? FirstVisible(ScrollViewer viewport)
+    {
+        foreach(var item in cards.Items.OfType<OpportunityItem>())
+            if(cards.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement el)
+            {
+                var y=el.TranslatePoint(new Point(),viewport).Y;
+                if(y+el.ActualHeight>1&&y<viewport.ViewportHeight)return (CardKey(item),y);
+            }
+        return null;
     }
     private string StatusText(OpportunityModel.Entry entry,DateTimeOffset now)
     {
+        if(heldAt.HasValue)return expired?"已过期 · 快照":"待复核";
         var state=Model.State(entry,now);var data=entry.Data;
         if(IsShowingBlocked)return state=="ACTIVE"?"已屏蔽 · 快照":"已屏蔽 · "+state;
         var age=Math.Max(0,(int)(now-OpportunityModel.Date(data,"enteredAt")).TotalSeconds);
@@ -264,8 +312,7 @@ internal sealed class OpportunityBoard : DockPanel
     internal Border Build(OpportunityModel.Entry entry,DateTimeOffset now)
     {
         var data=entry.Data;var detail=OpportunityModel.Get(data,"details");var residual=OpportunityModel.Get(data,"v2Residual");var level=OpportunityModel.Number(residual,"level");var state=Model.State(entry,now);
-        var rank=level>=10?"#E3444E":level>=6?"#E47C23":level>=4?"#C49500":level>=2?"#4085DF":"#8B95A5";
-        var rankText=level>=10?"#B72136":level>=6?"#9C490C":level>=4?"#866400":level>=2?"#245B9E":"#596271";
+        var (rank,rankText)=SignalBands.Colors(level);
         var stack=new StackPanel();
         var title=new Grid{Margin=new Thickness(0,0,0,3)};title.ColumnDefinitions.Add(new());title.ColumnDefinitions.Add(new(){Width=GridLength.Auto});title.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         var name=Label("",13,true);name.Inlines.Add(new System.Windows.Documents.Run(OpportunityModel.Asset(data)));var strategyBadge=new Border{Child=Label(OpportunityModel.Text(data,"strategy"),8,color:"#476371"),Background=Brush("#E9EDEB"),Margin=new Thickness(3,0,0,0),Padding=new Thickness(1),VerticalAlignment=VerticalAlignment.Center};name.Inlines.Add(new System.Windows.Documents.InlineUIContainer(strategyBadge){BaselineAlignment=BaselineAlignment.Center});title.Children.Add(name);
@@ -278,7 +325,11 @@ internal sealed class OpportunityBoard : DockPanel
         var rankColor=(Color)ColorConverter.ConvertFromString(rank);
         byte Wash(byte channel)=>(byte)Math.Round(channel*.04+255*.96);
         var result=Box(stack);result.Background=new SolidColorBrush(Color.FromRgb(Wash(rankColor.R),Wash(rankColor.G),Wash(rankColor.B)));
-        result.Margin=new Thickness(0);result.CornerRadius=new CornerRadius(0);result.Padding=new Thickness(6,IsListView?2:4,6,IsListView?2:4);result.BorderBrush=Brush(rank);result.BorderThickness=new Thickness(.7);
+        result.Margin=new Thickness(0);result.CornerRadius=new CornerRadius(0);
+        // Move the second stroke inside the existing padding on all four edges.
+        var inset=IsListView ? .7 : 2.7;
+        result.Padding=new Thickness(4.7,inset,4.7,inset);
+        result.BorderBrush=badge.BorderBrush=Brush(rank);result.BorderThickness=new Thickness(2);
         result.ToolTip=$"进入：{OpportunityModel.Date(data,"enteredAt").ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss} UTC+8\n更新：{OpportunityModel.Date(data,"updatedAt").ToOffset(TimeSpan.FromHours(8)):HH:mm:ss} UTC+8";return result;
     }
     private static readonly string[] MetricNames=["净收益均值","盘口差均值","盘口差 P75","指数差均值"];

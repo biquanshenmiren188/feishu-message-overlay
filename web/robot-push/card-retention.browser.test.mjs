@@ -9,7 +9,7 @@ const source=await readFile(new URL('./basispulse.js',import.meta.url),'utf8');
 const renderers=[['source',null]];
 if(process.env.RADAR_RETENTION_RENDERER)renderers.push(['deployed bundle',await readFile(process.env.RADAR_RETENTION_RENDERER,'utf8')]);
 const stub=`export function cardNode(c){const card=document.createElement('article');card.className='bp-card';card.dataset.id=c.data.id;const age=document.createElement('span');card.append(age);return {card,age,stamp:JSON.stringify([c.data,[]])};}`;
-const policy=`export function createCardPolicy(){return {visible:c=>!window.blocked,decorate(){},summary(rows){window.summaryRows=rows.map(x=>x.data.id);}};}`;
+const policy=`export function createCardPolicy(){return {visible:c=>!window.blocked,decorate(){},updateCard(old,next){old.card.replaceWith(next.card)},summary(rows){window.summaryRows=rows.map(x=>x.data.id);}};}`;
 for(const [name,compiled] of renderers)test('shared thirty second retention renders consistently: '+name,{skip:!chromium},async t=>{
  const browser=await chromium.launch({headless:true,args:['--enable-logging=stderr']});t.after(()=>browser.close());
  const context=await browser.newContext();t.after(()=>context.close());const page=await context.newPage();
@@ -57,7 +57,7 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
  await load();await ingest(32000,failed);assert.equal(await visible(),0,'late delivery does not revive expired history');
  if(!compiled)await t.test('regular and SS cards, counts and blocked previews switch together in list view',async()=>{
   const decisions={alpha:'allow',spot:'allow',mixed:'allow',regularHidden:'hide',spotHidden:'hide'};
-  const realPolicy={'policy.js':'card-policy.js','card-manager.js':'card-manager.js','card-oi.js':'card-oi.js','rule-events.js':'rule-events.js'};
+  const realPolicy={'policy-refresh.js':'policy-refresh.js','policy.js':'card-policy.js','card-manager.js':'card-manager.js','card-oi.js':'card-oi.js','rule-events.js':'rule-events.js'};
   for(const [url,file] of Object.entries(realPolicy))files['/'+url]=await readFile(new URL(file,import.meta.url),'utf8');
   await page.route('**/card-decisions',route=>route.fulfill({json:{revision:1,cardsEnabled:true,decisions}}));
   await page.evaluate(()=>localStorage.setItem('radar-settings-token','local-fixture'));
@@ -93,7 +93,12 @@ for(const [name,compiled] of renderers)test('shared thirty second retention rend
   await ingest(1000,packet(1000,[mixed], [{card:spot,expiredAt:iso(1000)}]));
   await check(['spot'],0);
   await select(false);await check(['alpha','mixed'],1);
-  await tick(32000);await select(true);await check([],0);
+  // Wall time advances beyond the 10s proof before any further poll.
+  await tick(32000);await select(true);await check([],'—');
+  assert.equal(await page.locator('.bp-blocked-button').textContent(),'已屏蔽 — 张');
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button',{name:'已屏蔽 0 张'}).waitFor();
+  await check([],0);
   assert.equal(await page.locator('.bp-blocked-button').textContent(),'已屏蔽 0 张');
  });
 });

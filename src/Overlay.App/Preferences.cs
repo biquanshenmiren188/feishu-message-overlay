@@ -13,6 +13,7 @@ public sealed record Preferences
     public double Height { get; init; } = 460;
     public double Opacity { get; init; } = .95;
     public string AudioPath { get; init; } = "";
+    public ToneProfile? RankTones {get;init;}
     public bool Topmost { get; init; } = true;
     public bool Sound { get; init; } = true;
     public bool AutoRecovery { get; init; } = true;
