@@ -1,5 +1,26 @@
 # BOT 断线恢复、等级边框和提示音
 
+## 22:41 正式版与阅读位置复核
+
+2026-12-15 22:41:43（UTC+8）已发布 `20261215-bot-recovery-121f12dd9fea`。[本次代码](https://github.com/biquanshenmiren188/feishu-message-overlay/commit/121f12dd9fea8c79e20ffa8147c2219ecbc069b6)包含下方 22:04 版的功能，补充了置顶区和消息区同时更新时的定位处理。此次仅发布网页，继续使用 22:04 上线的备用服务。
+
+- 置顶内容行数变化会改变正文起点。现在以仍保留的可见普通消息为参照校正位置，手指滑动期间延后校正。正常自动翻页、手动暂停、置顶自然高度和消息条数上限保持原样。若正在看最早一条且它被 30 条上限淘汰，列表停在剩余历史顶部，此时原文位置无法保留。
+- 前端 335 项通过。发布前候选包和正式站回读文件各通过 26 项浏览器回归。[Windows 构建](https://github.com/biquanshenmiren188/feishu-message-overlay/actions/runs/49564169220)和[云端授权回归](https://github.com/biquanshenmiren188/feishu-message-overlay/actions/runs/49564169240)通过。用 GitHub 分支重建，两个入口和 12 个静态资源均与发布计划及正式文件一致。
+- 使用回读文件在 Chromium 分别以 320、393、1512、2013 像素宽度回放约 120 秒的变化。每组包含 36 次置顶调整、5 次普通消息更新和约 40 秒的请求故障。四组都没有出现空屏，未到滚动边界时同一行累计最大偏移分别为 0.75、0.75、1.44、1.44 像素。另测 2013 像素最早一条被淘汰的边界，连续 23 次采样均在历史顶部，没有跳到最新。
+- 正式站只在独立测试标签页内临时模拟故障。双路中断后约 10 秒进入过期状态，消息和卡片分别在距末次成功约 60.009 秒、60.015 秒时撤下，恢复后两侧均重新通过校验。最后一版再在桌面和 393 像素视口临时增高置顶约 31 像素，同一条正文坐标各变化约 0.32 像素，缩回后复位。未修改用户数据、订阅或原有标签页，未发送真实通知。手机验收采用浏览器模拟视口。
+
+### 从正式版回退
+
+先核实当前版本、配置与文件摘要没有后续变动。以下命令只将网页退回 22:04 版，保留双路复核、快照、边框和铃声。
+
+```sh
+sudo python3 -B /opt/funding-radar-web/backups/20261215-bot-recovery-121f12dd9fea/deploy-bot-stability.py 121f12dd9fea8c79e20ffa8147c2219ecbc069b6 20261215-bot-recovery-a2ee31a17094 rollback
+```
+
+如还需撤回 22:04 版，确认网页已回到 `20261215-bot-recovery-a2ee31a17094` 后，才可按文末步骤继续回退网页和备用服务。
+
+## 22:04 基础版本及验收记录
+
 2026-12-15 22:04:41（UTC+8）发布 `20261215-bot-recovery-a2ee31a17094`。[功能提交](https://github.com/biquanshenmiren188/feishu-message-overlay/commit/a2ee31a17094eda6b8cdf802400f310d7779e681)随 [PR #116](https://github.com/biquanshenmiren188/feishu-message-overlay/pull/116) 同步。本次沿用[第一版的阅读定位](BOT-READING-STABILITY-20261215.md)，更新了超过 10 秒时的处理。
 
 ## 断线时会看到什么
