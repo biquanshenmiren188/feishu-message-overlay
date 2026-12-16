@@ -45,6 +45,10 @@ class DesktopProfiles:
             from pinned_history import visible_history
             history=visible_history(policy,source=data['history'])
             result['pinnedHistory']=history['messages']
+            # A group can become pinned after a normal message was retained.
+            # Always use the explicit, current pin evaluation for visible pins.
+            for row in history['messages']:
+                result['desktopRules']['messages'].pop(row['id'], None)
             result['desktopRules']['messages'].update(history['actions'])
         return result
 
