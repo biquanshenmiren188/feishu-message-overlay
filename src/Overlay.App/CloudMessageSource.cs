@@ -18,6 +18,7 @@ internal sealed class CloudMessageSource : IMessageSource
     private readonly object gate=new();
     private readonly Dictionary<string,DateTimeOffset> seen=new(StringComparer.Ordinal);
     private readonly Queue<IncomingMessage> pending=new();
+    private readonly DesktopMessageWindow messageWindow=new();
     private readonly Task worker;
     private readonly Func<object,CancellationToken,Task<JsonDocument>> request;
     private Dictionary<string,string>? known;
@@ -160,6 +161,8 @@ internal sealed class CloudMessageSource : IMessageSource
                     if(interrupted||verified is not null&&clock.GetElapsedTime(verified.Stamp)>=TimeSpan.FromSeconds(10))
                         muteThrough=clock.GetUtcNow();
                     interrupted=false;
+                    if(pushCode.Length>0)
+                        messageWindow.Apply(nextRules,root.GetProperty("desktopRules"),Field("messages"),normal);
                     RulesConnected=true;Rules=nextRules;
                     Groups=groups;Pinned=pinned;PinnedHistory=history;PinHistorySignature=JsonSerializer.Serialize(history);PinnedGroupId=selected;StateLoaded=true;
                     Opportunities=root.TryGetProperty("opportunities",out var cards)?cards.Clone():conditional?Opportunities:null;

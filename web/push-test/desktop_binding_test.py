@@ -118,6 +118,29 @@ class DesktopBindingTest(unittest.TestCase):
         self.assertGreater(self.bindings.policy(self.accounts[0]).last_seen, 0)
         self.assertEqual(self.sent, [])
 
+    def test_rolling_desktop_actions_are_scoped_and_pin_is_checked_independently(self):
+        before=[a.path.read_bytes() for a in self.accounts]
+        rules=self.bindings.policy(self.accounts[0])
+        initial=rules.status()
+        settings=initial['desktop']['rules']['hide']
+        settings['excluded_coins']=['BTC']
+        rules.configure(dict(revision=initial['revision'],channel='desktop',action='hide',settings=settings))
+        old=json.loads(self.feed.read_text())['messages'][0]
+        self.assertEqual(self.bindings.state(self.data())['desktopRules']['messages'],{old['id']:'hide'})
+        self.assertEqual(self.bindings.state(self.data(1))['desktopRules']['messages'],{})
+        self.feed.write_text(json.dumps(dict(messages=[])))
+        self.assertEqual(self.bindings.state(self.data())['desktopRules']['messages'],{old['id']:'hide'})
+        self.assertEqual(self.bindings.state(self.data(1))['desktopRules']['messages'],{})
+        self.assertEqual(self.bindings.state(dict(self.data(),pushCode=''))['desktopRules']['messages'],{})
+        pin=dict(old,title='强信号聚集 | ALLOWED | 1 组同时 ACTIVE',
+                 body='R1 | FF | 买 GATE → 卖 ASTER\nV2收敛 · 60秒 · 净均 +0.43% · ACTIVE 1s')
+        history=dict(messages=[pin],currentId=pin['id'],limit=5)
+        signed=self.bindings.state(dict(self.data(),pinHistory=1,history=history))
+        self.assertEqual(signed['pinnedHistory'],[pin])
+        self.assertEqual(signed['desktopRules']['messages'],{})
+        self.assertEqual(before,[a.path.read_bytes() for a in self.accounts])
+        self.assertEqual(self.sent,[])
+
     def test_profile_isolation_edit_and_restart_keep_owner_and_other_phone_untouched(self):
         before = {a.profile_id:copy.deepcopy(a.state) for a in self.profiles.accounts.values()}
         operation = dict(op='block',request=dict(requestId='profile-test-001',coins=['BTC'],exchange='all'))

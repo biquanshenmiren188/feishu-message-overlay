@@ -9,6 +9,7 @@ from datetime import datetime
 import preferences
 from advanced_rules import DEFAULT as ADVANCED, OISnapshot, VENUES, symbol, card_oi_evidence
 from signals import desktop_rows, EXCHANGES
+from desktop_history import DesktopHistory
 
 def defaults():
     return dict(settings=dict(copy.deepcopy(preferences.DEFAULTS), advanced=copy.deepcopy(ADVANCED)), action='hide')
@@ -21,6 +22,7 @@ class DesktopRules:
         desktop=self.data['desktop']
         if 'rules' not in desktop:
             desktop['rules']={action:copy.deepcopy(desktop['settings']) if desktop['action']==action else defaults()['settings'] for action in ('mute','hide')}
+        self.message_history = DesktopHistory(directory, self.data)
         self.card_cache_path=Path(directory)/'desktop-card-cache.json'
         try:self.card_cache=json.loads(self.card_cache_path.read_text())
         except (OSError,ValueError):self.card_cache={}
@@ -304,9 +306,14 @@ class DesktopRules:
             feed=json.loads(self.feed.read_text());messages=self.feed_messages(feed)
             result=dict(revision=self.data['revision'],messages={},cards={},desktopEnabled=self.data['desktop']['settings']['notify_enabled'],cardsEnabled=self.data['cards']['settings']['notify_enabled'])
             before=len(self.data['seen'])
+            current = {}
             for m in messages:
-                action=self.decision('desktop',m['id'],self.rows(m,now),now,group_id=m.get('groupId'))
+                current[m['id']] = self.rows(m, now)
+                action=self.decision('desktop',m['id'],current[m['id']],now,group_id=m.get('groupId'))
                 if action:result['messages'][m['id']]=action
+            result['messageWindow'] = self.message_history.apply(
+                feed.get('messages', [])[:100], current, result['messages'], result['revision'],
+                lambda key, rows: self.decision('desktop', key, rows, now, record=False))
             try:envelope=json.loads(self.cards.read_text())
             except (OSError,ValueError,AttributeError):envelope={}
             result['cards']={key:action for key,action in self.card_decisions(envelope,now).items() if action!='allow'}

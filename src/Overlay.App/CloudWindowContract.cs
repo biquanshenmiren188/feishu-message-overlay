@@ -101,6 +101,18 @@ public partial class MainWindow
         await Until(()=>soundRequests==beforeSound+1);
         if(!readingQueue.Any(m=>m.Id==PublicWebPublisher.Digest("audible")))throw new InvalidOperationException("Allowed message missing");
         checks.Add("unblocked_message_in_mixed_batch_still_sounds");
+        // The signed feed rolls over at 30. The actual WPF session still holds
+        // the preceding rows, even when the server omits their sparse decisions.
+        var rolled=System.Text.Json.Nodes.JsonNode.Parse(Snapshot(30,"pin3"))!.AsObject();
+        rolled["desktopRules"]!["revision"]=ruleCount;
+        Volatile.Write(ref snapshot,rolled.ToJsonString());
+        await Until(()=>displayed.Any(m=>m.Id==PublicWebPublisher.Digest("normal29")));
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);UpdateLayout();
+        if(displayed.Any(m=>m.Id==hideId)||readingQueue.Any(m=>m.Id==hideId))throw new InvalidOperationException("Hidden history returned after feed rollover");
+        if(!displayed.Any(m=>m.Id==muteId)||MessageView.CountMuteBadges(this)!=1)throw new InvalidOperationException("Muted history lost badge on rollover");
+        if(!displayed.Any(m=>m.Id==PublicWebPublisher.Digest("audible"))||soundRequests!=beforeSound+1)throw new InvalidOperationException("Rollover lost allowed history or replayed sound");
+        checks.Add("rolling_30_does_not_reveal_hidden_or_unmute_or_drop_allowed_history");
+
         Volatile.Write(ref snapshot,WithRules([muted,hidden,audible],new()));
         await Until(()=>readingQueue.Any(m=>m.Id==hideId));
         if(soundRequests!=beforeSound+1)throw new InvalidOperationException("Rule edit replayed historical sound");
@@ -124,6 +136,7 @@ public partial class MainWindow
         if(store.Revision!=stableStoreRevision||readingQueue.Length!=0||PinnedCard.Content is not null)throw new InvalidOperationException("Timer-first rule failure left existing private messages visible");
         checks.Add("timer_first_connection_failure_hides_existing_messages_and_pin_without_new_data");
         await VerifyDesktopZonesAsync(value=>Volatile.Write(ref snapshot,value),cloud,checks);
+        await CheckDesktopHistoryAsync(value=>Volatile.Write(ref snapshot,value),cloud,checks);
         await File.WriteAllTextAsync(output,JsonSerializer.Serialize(new{passed=true,checks,regularVisible=displayed.Count,pinnedVisible=PinnedCard.Content is not null,syntheticOnly=true,realCredentialUsed=false}));
         verifyReadingTimer=false;
     }
