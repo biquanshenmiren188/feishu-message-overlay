@@ -24,3 +24,12 @@
 - 网页按登录凭据的摘要隔离本机配置，Windows 通过当前用户的 DPAPI 保护单独的设备配置。升级保留原有绑定、窗口和手动更新偏好。自动升级仍须用户主动开启。
 - `node scripts/export-shared-tones.mjs --check` 核对七款补齐的内置声音。核心测试、`--bot-sync-contract`、`web/push-test` 的临时账号测试和 `web/robot-push` 的浏览器测试均使用合成内容。正式账号只做读取检查。
 - `scripts/prepare-bot-tones.py` 对照两个已审核入口构建候选，`scripts/deploy-bot-stability.py` 只替换网页和主屏幕入口的版本化资源引用。`scripts/deploy-bot-tones-api.py` 负责四个服务文件。按原始提交与清单验收后先升级接口，再切换静态入口。回退顺序为静态入口、接口。保留用户状态文件。
+
+## 2026 年 12 月 16 日部署记录
+
+北京时间 11:19:59，网页及主屏幕入口切换至 `20261216-bot-tones-f40234996bdf`，使用[功能提交 f402349](https://github.com/biquanshenmiren188/feishu-message-overlay/commit/f40234996bdf168e245942b487cc68c7b7970f45)。同一提交先更新了四个服务文件，原有签名绑定可读，未操作任何用户的首次确认、屏蔽或订阅。
+
+- 两个入口和 13 个版本化资源与 GitHub 分支重新构建的结果逐字节一致。服务端四个文件通过 SHA-256 复核。消息接收、网页推送、规则复核、推送中心、行情、独立报警和站点均运行正常。
+- 候选包浏览器回归 341 项全部通过，包含 Chromium 与 WebKit 的窄屏、折叠展开、旋转、并排、读到一半恢复网络及同码双设备测试。移动端使用模拟视口。声音使用音频缓冲、WAV 文件和播放选择检查。未发送真实测试通知。
+- 本地核心检查 630 项、Windows 十组专项验收、两个 Python 测试集共 215 项通过。GitHub 标准 Windows 及 Ubuntu 检查通过。Windows 正式发布目标为 `v2026.12.16.2`，保留旧版安装包用于回退。
+- 静态回退目标为 `20261215-bot-recovery-271b01c5f03d`。网站备份目录下分别保留 `20261216-bot-tones-f40234996bdf` 与 `20261216-bot-tones-api-f40234996bdf`。两套发布工具已用隔离副本演练切换、回退、异常恢复和原始文件不一致时中止。
