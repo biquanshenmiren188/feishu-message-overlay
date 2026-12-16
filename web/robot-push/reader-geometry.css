@@ -1,0 +1,18 @@
+/* Keep the same wrap points while decisions refresh. Only the stacked reader
+   needs room for the count and the alternative blocked-push label. */
+@media(max-width:719px){
+  html body.split-mode #basis-pane .bp-tools h1 .bp-count {
+    box-sizing:border-box!important;
+    flex:0 0 69px!important;
+    min-inline-size:69px!important;
+    font-variant-numeric:tabular-nums!important;
+    text-align:center!important;
+  }
+  html body.split-mode .feed-pane .feed-tools button.rp-blocked-entry {
+    box-sizing:border-box!important;
+    flex:0 0 100px!important;
+    min-inline-size:100px!important;
+    font-variant-numeric:tabular-nums!important;
+    white-space:nowrap!important;
+  }
+}

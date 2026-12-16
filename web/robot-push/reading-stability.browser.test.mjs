@@ -15,12 +15,14 @@ const roots=[process.env.BOT_ZONE_CANDIDATE,process.env.BOT_ZONE_BASELINE,
 // this isolated context. Nothing may contact an external or production host.
 async function staticAsset(route){
   const url=new URL(route.request().url());
-  if(url.hostname!=='reader.test'||!url.pathname.startsWith('/radar/'))return route.abort();
+  // Production includes absolute module imports. Resolve them only from the
+  // local copy, with no fallback to a live account or external requests.
+  if(!['https://reader.test','https://leida.shenmiren.work'].includes(url.origin)||!url.pathname.startsWith('/radar/'))return route.abort();
   const rel=url.pathname.slice(7).replace(/\/$/,'/index.html');
   for(const root of roots){
     try {
       const body=await readFile(path.join(root,rel));
-      return route.fulfill({body,contentType:rel.endsWith('.js')?'text/javascript':
+      return route.fulfill({headers:{'Access-Control-Allow-Origin':'https://reader.test'},body,contentType:rel.endsWith('.js')?'text/javascript':
         rel.endsWith('.css')?'text/css':rel.endsWith('.html')?'text/html; charset=utf-8':'application/octet-stream'});
     }catch(error){if(!['ENOENT','ENOTDIR'].includes(error.code))throw error;}
   }
@@ -77,6 +79,7 @@ function synthetic({autoplay,auth,count,cold}){
   window.fetch=async input=>{
     const api=new URL(typeof input==='string'?input:input.url,location.href).pathname.split('/').at(-1);
     if(bad[api])return json({},bad[api]);
+    if(api==='public.json')return json(['boros']);
     if(api==='bot-filters')return json({filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}});
     if(api==='bot-tones')return json({protocol:1,revision:0,tones:null,codeSuffix:'1234'});
     if(api==='message-decisions'){
@@ -208,7 +211,7 @@ test('Duo rotation, folding, parallel windows and a short sound dialog '+engine+
   }
   const click=async name=>page.getByRole('button',{name,exact:true}).evaluate(b=>b.click());
   const y=selector=>page.locator(selector).evaluate(n=>n.getBoundingClientRect().top);
-  for(const dims of [...duo,[382,618],[669,902],[951,620],[385,609],[594,406],[382,580]]){
+  for(const dims of [...duo,[382,618],[669,902],[951,620],[385,609],[594,406],[466,678],[951,669],[382,580]]){
     await resize(dims);
     const info=await page.evaluate(()=>{
       const b=document.querySelector('#board'), last=document.querySelector('#feed > article:last-child');
@@ -231,7 +234,11 @@ test('Duo rotation, folding, parallel windows and a short sound dialog '+engine+
     const b=document.querySelector('#board');
     b.scrollIntoView();
     const fire=type=>b.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),{touches:type==='touchend'?[]:[{clientY:420}]}));
-    fire('touchstart');b.scrollTop=502;b.dispatchEvent(new Event('scroll'));fire('touchend');
+    // Use the same reader anchor with and without the site-wide styles.
+    const target=document.querySelector('#feed [data-id="m13"]');
+    fire('touchstart');
+    b.scrollTop+=target.getBoundingClientRect().top-b.getBoundingClientRect().top-14;
+    b.dispatchEvent(new Event('scroll'));fire('touchend');
   });
   await step(500);
   const anchor='#feed [data-id="m13"]',initial=await y(anchor);
@@ -765,5 +772,40 @@ for(const [engine,width,height,entry] of [
   await step(180);
   const denied=await read();
   assert.equal(denied.count,0);assert.equal(denied.cards,0);
+  assert.deepEqual(errors,[]);
+});
+
+// Check each field independently with the real toolbars from both entries.
+for(const [engine,entry] of [['chromium','robot-push'],['webkit','push-test']])
+test('reader toolbars hold their height across count changes '+engine+' '+entry,options,async t=>{
+  const {page,step,errors}=await launch(t,{engine,width:393,height:852,entry});
+  await step(3200);
+  for(const width of [320,360,375,382,385,390,393,414,430,466,594,669]){
+    await page.setViewportSize({width,height:800});
+    await step(190);
+    const checks=await page.evaluate(()=>{
+      const rows=[];
+      for(const [selector,labels] of [
+        ['.feed-tools .rp-blocked-entry',['已屏蔽 0 条','已屏蔽推送','已屏蔽 101 条']],
+        ['.bp-tools .bp-count',['18 ACTIVE','0 ACTIVE','— ACTIVE','100 ACTIVE']]
+      ]){
+        const el=document.querySelector(selector),before=el.textContent;
+        const bar=el.closest('.feed-tools,.bp-tools');
+        try{
+          const states=labels.map(label=>{
+            el.textContent=label;
+            return {height:bar.offsetHeight,top:el.getBoundingClientRect().top-bar.getBoundingClientRect().top,
+              overflow:Math.max(el.scrollWidth-el.clientWidth,bar.scrollWidth-bar.clientWidth)};
+          });
+          rows.push({selector,states});
+        }finally{el.textContent=before;}
+      }
+      return rows;
+    });
+    for(const {selector,states} of checks){
+      const detail=JSON.stringify({width,selector,states});
+      assert.ok(states[0].height>0&&states.every(s=>s.height===states[0].height&&Math.abs(s.top-states[0].top)<1&&s.overflow<=1),detail);
+    }
+  }
   assert.deepEqual(errors,[]);
 });
