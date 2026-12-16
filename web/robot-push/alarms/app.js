@@ -7,7 +7,7 @@ import {patchHTML} from './dom.js?v=20261111-smooth1';
 import {matchesInstrument,matchesAlarm,instrumentLabel,resolveInstrument} from './search.js?v=20261112-picker1';
 import {presentRule} from './presentation.js?v=20261113-stable1';
 import {fallbackChoices,FALLBACK_ORDER} from './fallback.js?v=20261113-multi1';
-import {createQuoteDisplay} from './quote-display.js?v=20261113-stable1';
+import {createQuoteDisplay} from './quote-display.js?v=20261216-decisions';
 const quoteDisplay=createQuoteDisplay();
 const $=s=>document.querySelector(s),form=$('#alarm-form'),barkForm=$('#bark-form');
 const field=n=>form.elements.namedItem(n),API='/radar/alarms-api/';
@@ -69,8 +69,9 @@ function renderRules(){
  const focused=document.activeElement?.closest('[data-action]');const restore=focused&&{action:focused.dataset.action,id:focused.dataset.id};
  const markup=rows.length?rows.map(r=>{
   const {status,fresh}=presentation(r);
-  const shown=quoteDisplay.read(r,{fresh},performance.now());
-  const fallback=fresh&&shown.source?.fallback;
+  const confirmedTrigger=status==='triggered'&&verified&&!snapshotError&&Number.isFinite(current.serverTime);
+  const shown=quoteDisplay.read(r,{fresh,confirmedTrigger},performance.now());
+  const fallback=!shown.last&&shown.source?.fallback;
   const lastQuote=shown.last&&(verified||!!snapshotError||outageStatus(status));
   const sourceText=shown.source?.fallback?'备用：'+(venue[shown.source.exchange]||shown.source.exchange)+' · 现货':'';
   const badgeClass=status==='alarming'?'is-alarming':outageStatus(status)?'is-warning':fallback?'is-backup':['watching','confirming'].includes(status)?'is-live':'';
