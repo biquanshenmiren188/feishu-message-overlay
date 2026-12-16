@@ -39,6 +39,22 @@ public partial class MainWindow
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
             using var file=File.Create(Path.Combine(directory,name+".png"));png.Save(file);
         }
+        void ToolbarPicture(string name)
+        {
+            var bitmap=new RenderTargetBitmap((int)Math.Ceiling(Root.ActualWidth*1.5),86,144,144,PixelFormats.Pbgra32);
+            bitmap.Render(Root);
+            var x=(int)Math.Floor(BotTopBar.TranslatePoint(new Point(),Root).X*1.5);
+            var crop=new CroppedBitmap(bitmap,new Int32Rect(x,0,bitmap.PixelWidth-x,85));
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(crop));
+            using var target=File.Create(Path.Combine(directory,name+".png"));png.Save(target);
+        }
+        bool Clickable(RadioButton button)
+        {
+            var center=new Point(button.ActualWidth/2,button.ActualHeight/2);
+            var target=Root.InputHitTest(button.TranslatePoint(center,Root));
+            return target is DependencyObject visual&&(target==button||button.IsAncestorOf(visual))&&
+                System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(target);
+        }
         var stamp=DateTimeOffset.UtcNow.AddMinutes(-3);
         var id=PublicWebPublisher.Digest("oc_synthetic");
         var pins=PublicWebPublisher.Digest("oc_synthetic_pin");
@@ -95,7 +111,7 @@ public partial class MainWindow
         var now=DateTimeOffset.UtcNow;
         var levels=new[]{0,1,2,3,4,6,10};
         string[] edges=["#64748B","#007F90","#2563EB","#7C3AED","#B78100","#DB580B","#CE1953"];
-        object Card(int level,string symbol)=>new{id=symbol,pair=symbol,asset=symbol,strategy="FF",enteredAt=now,updatedAt=now,validUntil=now.AddSeconds(5),trigger="v2_price_window",
+        object Card(int level,string symbol)=>new{id=symbol,pair=symbol,asset=symbol,strategy="FF",enteredAt=now,updatedAt=now,validUntil=now.AddMinutes(2),trigger="v2_price_window",
             v2Residual=new{level,bps=33},details=new{netBps=34,marketBps=12,p75Bps=37,legs=new[]{
                 new{exchange="gate",symbol=symbol+"_USDT",spot=false,volume=2200000},
                 new{exchange="bybit",symbol=symbol+"USDT",spot=false,volume=1660000}}}};
@@ -119,7 +135,7 @@ public partial class MainWindow
         var inputs=Channel.CreateUnbounded<Func<JsonDocument>>();
         var applied=Channel.CreateUnbounded<bool>();
         var backlog=now;var fresh=now;
-        object Row(int n)=>new{id=PublicWebPublisher.Digest("fixture-"+n),groupId=id,senderType="bot",sentAt=n switch{28=>backlog,29=>fresh,_=>stamp.AddSeconds(n)},title="R2｜EXAMPLE"+n+"｜FF｜GT→BY",body="盘口差 +0.12% · 模拟数据",actions=Array.Empty<object>()};
+        object Row(int n)=>new{id=PublicWebPublisher.Digest("fixture-"+n),groupId=id,senderType="bot",sentAt=n switch{28=>backlog,29 or 30=>fresh,_=>stamp.AddSeconds(n)},title="R2｜EXAMPLE"+n+"｜FF｜GT→BY",body="盘口差 +0.12% · 模拟数据",actions=Array.Empty<object>()};
         object? toneData=new{protocol=1,revision=0,tones=(object?)null};
         string State(int count,string pinBody="置顶内容",bool wrong=false)=>JsonSerializer.Serialize(new{
             botTones=toneData,
@@ -133,7 +149,16 @@ public partial class MainWindow
             cancellableTransport:async (_,ct)=>(await inputs.Reader.ReadAsync(ct))());
         pushBinding=new DesktopPushBinding(Path.Combine(directory,"synthetic-code.dpapi"),(_,_)=>{});
         await pushBinding.ChangeAsync("12345678",_=>Task.CompletedTask);
+        botDevices.Save("87654321",new(filtered,local));
+        SwitchBotProfile("87654321");
+        Check(QuickR2.IsChecked==true&&localFilters.Same(filtered),"a different device profile restores its quick button");
         SwitchBotProfile("12345678");
+        Check(QuickAny.IsChecked==true&&!localFilters.Active&&botDevices.Read("87654321").Filters.Same(filtered),
+            "painting quick buttons when switching codes does not persist a change");
+        changingPushBinding=true;
+        try{QuickR1.IsChecked=true;}
+        finally{changingPushBinding=false;}
+        Check(QuickAny.IsChecked==true&&QuickR1.IsChecked==false&&!localFilters.Active,"no quick edit during a code switch");
         source=cloud;cloud.Activity+=()=>applied.Writer.TryWrite(true);
         EnableOpportunityBoard();Height=580;Width=980;
         store.Start(DateTimeOffset.UtcNow.AddMinutes(-30));Sound.IsChecked=true;
@@ -149,13 +174,42 @@ public partial class MainWindow
         Check(displayed.Count==0&&SnapshotLabel.Visibility!=Visibility.Visible,"cold offline never displays unverified input");
         await Send(ok);
         Check(displayed.Count==28&&PinnedCard.Content!=null&&opportunityBoard.VisibleCount==7&&soundRequests==0,"initial signed state rendered silently");
+        reader.Configure(5,DateTimeOffset.UtcNow);DwellLabel.Text=reader.Seconds+"s";
+        var autoBefore=AutoScroll.IsChecked;
+        var dwellBefore=reader.Seconds;
+        Check(QuickAny.IsChecked==true&&QuickRanks.Children.Count==4,"four minimum rank options start at unrestricted");
+        QuickR2.IsChecked=true;
+        Check(localFilters.MinRank==2&&displayed.Count==28&&PinnedCard.Content==null&&opportunityBoard.VisibleCount==5,"R2+ applies to ordinary messages, pins and cards");
+        opportunityBoard.SetListView(true);
+        QuickR3.IsChecked=true;
+        Check(localFilters.MinRank==3&&displayed.Count==0&&opportunityBoard.VisibleCount==4,"R3+ applies to list view immediately");
+        opportunityBoard.SetListView(false);
+        QuickR1.IsChecked=true;
+        Check(localFilters.MinRank==1&&displayed.Count==28&&PinnedCard.Content!=null&&opportunityBoard.VisibleCount==6,"R1+ restores matching pins and cards");
+        QuickAny.IsChecked=true;
+        Check(!localFilters.Active&&opportunityBoard.VisibleCount==7&&soundRequests==0&&Sound.IsChecked==true&&
+            AutoScroll.IsChecked==autoBefore&&reader.Seconds==dwellBefore,"lowering rank never replays sounds or changes reading and speaker preferences");
         Check(sharedTones?.Revision==0&&await SaveBotTonesAsync(activeBotCode,sharedTones,toneProfile,portable,false)==null&&
               toneProfile.Volume==37&&Sound.IsChecked==false,"unconfirmed code saves locally with independent speaker switch");
         Check(ApplyBotFilters(filtered)&&displayed.Count==1&&PinnedCard.Content==null&&opportunityBoard.VisibleCount==1,"device filters messages, pins and cards");
         opportunityBoard.SetListView(true);
         Check(opportunityBoard.VisibleCount==1,"list obeys the same local filters");
         opportunityBoard.SetListView(false);
-        await Layout();Picture(Root,"desktop-filter-applied");
+        Check(QuickR2.IsChecked==true,"filter dialog and quick buttons share the same minimum");
+        QuickR3.IsChecked=true;
+        Check(localFilters.Same(filtered with{MinRank=3})&&displayed.Count==0&&opportunityBoard.VisibleCount==1,
+            "a quick rank change preserves symbol, strategy and both venue filters");
+        QuickAny.IsChecked=true;
+        Check(localFilters.Same(filtered with{MinRank=null})&&displayed.Count==1&&opportunityBoard.VisibleCount==1&&
+              botDevices.Read(activeBotCode).Filters.Same(localFilters),"unrestricted removes only rank and persists on this device");
+        Check(ApplyBotFilters(filtered with{MinRank=99})&&QuickRanks.Children.OfType<RadioButton>().All(b=>b.IsChecked==false)&&
+              BotFiltersButton.Content.ToString()!.Contains("R99+"),"a custom minimum does not select a false preset");
+        QuickR2.IsChecked=true;
+        Check(localFilters.Same(filtered)&&displayed.Count==1&&opportunityBoard.VisibleCount==1,"preset can replace custom rank");
+        var originalWidth=Width-CardsColumn.Width.Value;
+        Width=CardsColumn.Width.Value+359;await Layout();
+        ToolbarPicture("desktop-rank-selected");Picture(Root,"desktop-filter-applied");
+        Width=CardsColumn.Width.Value+originalWidth;await Layout();
         Check(ApplyBotFilters(BotDisplayFilters.None)&&displayed.Count==28&&PinnedCard.Content!=null&&opportunityBoard.VisibleCount==7&&soundRequests==0,"clearing filters restores original rows without replay");
         toneData=new{protocol=1,revision=1,tones=new{volume=77,picks=new{R1="glass"}}};
         var originalRenderCount=opportunityBoard.RenderCount;
@@ -193,6 +247,30 @@ public partial class MainWindow
         Check(SnapshotLabel.Visibility==Visibility.Visible&&SnapshotLabel.Text.Contains("已过期")&&cloudPhase==CloudPhase.Expired,"expired at ten seconds");
         Check(opportunityBoard.VisibleCount==7&&opportunityBoard.ActiveCount==0&&count==opportunityBoard.RenderCount&&PinnedCard.Content!=null,"cards frozen, pinned history retained, no active quote");
         Picture(Root,"desktop-expired");
+        // Check the message column independently of the (possibly wider) card column.
+        var previousWidth=Width-CardsColumn.Width.Value;
+        Check(ApplyBotFilters(BotDisplayFilters.None with{MinRank=99}),"custom rank can be selected during an expired view");
+        foreach(var pane in new[]{300,320,333,334,359,384,480})
+        {
+            Width=CardsColumn.Width.Value+pane;
+            await Layout();
+            var buttons=QuickRanks.Children.OfType<RadioButton>().ToArray();
+            var left=QuickRanks.TranslatePoint(new Point(),BotTopBar).X;
+            var end=TopActions.TranslatePoint(new Point(),BotTopBar).X;
+            Check(Math.Abs(BotTopBar.ActualWidth-pane)<2&&left>=ReadingTools.ActualWidth&&
+                  left+QuickRanks.ActualWidth<=end&&buttons.Length==4&&buttons.All(b=>
+                      b.ActualWidth>=23.5&&b.ActualHeight>=24&&b.IsVisible&&Clickable(b)),
+                  $"clickable quick ranks clear the reader and actions at {pane}");
+            Check(SnapshotLabel.Text.StartsWith("已过期")&&SnapshotLabel.ActualWidth>=34&&
+                  SnapshotLabel.ToolTip?.ToString()?.Contains("UTC+8")==true&&BotTopBar.ActualHeight==28&&
+                  (SnapshotLabel.ActualWidth>=94?SnapshotLabel.Text.Length>3:SnapshotLabel.Text=="已过期"),
+                  $"expiry label fits with a two-digit custom rank at {pane}");
+            if(pane is 300 or 359 or 480)ToolbarPicture($"desktop-toolbar-{pane}");
+        }
+        QuickAny.IsChecked=true;
+        Check(!localFilters.Active&&displayed.Count==28&&soundRequests==0,"quick reset restores the verified snapshot silently");
+        Width=CardsColumn.Width.Value+previousWidth;
+        await Layout();
         await Send(()=>throw new HttpRequestException("transient",null,HttpStatusCode.ServiceUnavailable));
         await Tick(49999);
         Check(displayed.Count==28&&cloudPhase==CloudPhase.Expired&&soundRequests==0,"retry does not replace the 59.999 second snapshot");
@@ -210,6 +288,13 @@ public partial class MainWindow
         Check(displayed.Count==30&&soundRequests==1,"first live message after recovery still alerts");
         await Send(()=>JsonDocument.Parse(State(30)));
         Check(soundRequests==1,"repeated fresh state does not trigger the same alert again");
+        QuickR3.IsChecked=true;
+        fresh=DateTimeOffset.UtcNow.AddMilliseconds(100);
+        await Send(()=>JsonDocument.Parse(State(31)));
+        Check(displayed.Count==0&&soundRequests==1,"fresh content outside the quick rank stays silent");
+        QuickR2.IsChecked=true;
+        Check(displayed.Count>0&&soundRequests==1,"lower rank restores content without a delayed sound");
+        QuickAny.IsChecked=true;
         var narrow=new OpportunityBoard{MaximumColumns=1,Width=320,Height=380};
         var host=new Window{Content=narrow,Width=320,Height=380,WindowStyle=WindowStyle.None,ShowInTaskbar=false,ShowActivated=false,Left=-12000,Top=-12000};
         host.Show();
