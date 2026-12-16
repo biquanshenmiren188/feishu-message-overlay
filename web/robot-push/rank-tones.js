@@ -1,7 +1,10 @@
 import {cueNames, synthesizeCue, clipNames, clipExists, deleteClip, saveClip, readClip,
-  trimClip, decodeClip, clipSeconds, getVolume, setVolume, withVolume,
+  trimClip, decodeClip, clipSeconds, getVolume, setVolume, withVolume, useProfileVolume, localVolume,
   refreshAudioPreferences, isAudioPreference} from './bot-tone-studio.js';
 
+import {createBotToneSync} from './bot-tone-sync.js';
+
+let sync;
 const storageKey = 'radar-bot-rank-tones-v2';
 const previousKey = 'radar-bot-rank-tones-v1';
 const names = new Map([
@@ -34,7 +37,7 @@ function compareRanks(left, right) {
   return left.length - right.length;
 }
 
-function readSettings() {
+function legacySettings() {
   if (sessionOnly) return {...sessionSettings};
   try {
     const settings = {...defaults};
@@ -50,7 +53,13 @@ function readSettings() {
   return {...sessionSettings};
 }
 
+function readSettings() {
+  const current=sync?.value();
+  return current?{...current.picks}:legacySettings();
+}
+
 function writeSettings(settings) {
+  if(sync?.value())return sync.edit({picks:{...settings},volume:getVolume()});
   sessionSettings = {...settings};
   try {
     localStorage.setItem(storageKey, JSON.stringify(settings));
@@ -69,7 +78,7 @@ export function chooseRankTone(messages) {
     for (const value of message.soundRanks || []) {
       const rank = normalizeRank(value);
       if (!rank) continue;
-      const tone=settings[rank]??settings[band(rank)];
+      const tone=settings[rank]??(sync?.state().confirmed?settings[rank.replace('+','')]:null)??settings[band(rank)];
       if (tone && tone !== 'default' && (highest === null || compareRanks(rank, highest) > 0)) {
         highest=rank;
         selected=tone;
@@ -160,15 +169,18 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
   title.id='bot-rank-tones-title';
   header.className='rank-tones-head';
   header.append(title,close);
-  const help=make('p','单独设置的等级优先。同批只响一次，播放已设专属铃声中等级最高的一款。');
+  const syncRow=make('section'),syncText=make('span'),adopt=make('button','沿用当前铃声并同步'),retry=make('button','重新同步');
+  syncRow.className='tone-sync';syncText.setAttribute('role','status');
+  adopt.hidden=true;retry.hidden=true;syncRow.append(syncText,adopt,retry);
+  const help=make('p','喇叭开关、筛选和导入的音频仅本机有效。单独设置的等级优先，同批只响一次。');
   const controls=make('div'), volumeRow=make('label','提示音量'), volume=make('input'), percent=make('output');
   volumeRow.className='tone-volume';
   volume.type='range';volume.min='0';volume.max='100';volume.step='1';
   volume.setAttribute('aria-label','提示音量');
   volumeRow.append(volume,percent);
   controls.className='tone-actions';
-  const listen=make('button','连播 8 款'),suggest=make('button','一键推荐'),importFile=make('button','导入铃声');
-  listen.title='依次试听 8 款新铃声';
+  const listen=make('button','连播 15 款'),suggest=make('button','一键推荐'),importFile=make('button','导入铃声');
+  listen.title='依次试听 15 款内置铃声';
   suggest.title='应用七档推荐搭配，保留另加的等级';
   controls.append(listen,suggest,importFile);
   const status=make('div');
@@ -183,7 +195,7 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
   const clipLabel=make('div'),previewClip=make('button','试听片段');
   const save=make('button','加入铃声库'),cancel=make('button','取消');
   const devices=make('div'),local=make('select'),removeClip=make('button','删除铃声');
-  const foot=make('p','设置保存在此浏览器。MP3、WAV 可截取最多 1.8 秒，仅保留本机片段。');
+  const foot=make('p','MP3、WAV 可截取最多 1.8 秒，片段不上传。');
   upload.type='file';upload.accept='.mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4';upload.hidden=true;
   edit.hidden=true;edit.className='tone-clip-edit';
   clipName.type='text';clipName.maxLength=28;clipName.setAttribute('aria-label','片段名称');
@@ -192,20 +204,21 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
   edit.append(clipName,clipLabel,offset,clipActions);
   devices.className='tone-custom';local.setAttribute('aria-label','我的铃声');
   devices.append(local,removeClip);
-  dialog.append(header,help,volumeRow,controls,upload,edit,status,rows,form,devices,foot);
+  dialog.append(header,syncRow,help,volumeRow,controls,upload,edit,status,rows,form,devices,foot);
   document.body.append(dialog);
 
   const selects=new Map();
   let playlist=0,timer=null,undo=null,decoded=null,request=0;
-  const saved=(ok,text='已保存到此浏览器')=>{status.textContent=ok?text:'本页生效，浏览器未能保存';};
+  const saved=(ok,text=sync.state().confirmed?'已应用修改':'已保存到此浏览器')=>{status.textContent=ok?text:'本页生效，浏览器未能保存';};
   const endPlaylist=()=>{
     playlist++;clearTimeout(timer);timer=null;stopPreview();
-    listen.textContent='连播 8 款';listen.setAttribute('aria-pressed','false');
+    listen.textContent='连播 15 款';listen.setAttribute('aria-pressed','false');
   };
   function cancelUndo(){undo=null;suggest.textContent='一键推荐';}
   function adjust(){volume.value=getVolume();percent.textContent=getVolume()+'%';}
   volume.addEventListener('input',()=>{
-    const ok=setVolume(Number(volume.value));adjust();saved(ok,'提示音量 '+percent.textContent);
+    const next=Number(volume.value);
+    const ok=sync.value()?sync.edit({picks:readSettings(),volume:next}):setVolume(next);adjust();saved(ok,'提示音量 '+percent.textContent);
   });
   function saveRank(rank,tone) {
     cancelUndo();
@@ -226,7 +239,7 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
     endPlaylist();
     if(stopping){status.textContent='已停止试听';return;}
     listen.setAttribute('aria-pressed','true');listen.textContent='停止连播';
-    const own=playlist,ids=[...cueNames.keys()];
+    const own=playlist,ids=[...cueNames.keys(),...names.keys()].filter(id=>id!=='default');
     async function next(i){
       if(own!==playlist||!dialog.open||document.hidden)return;
       if(i>=ids.length){endPlaylist();status.textContent='试听结束';return;}
@@ -289,7 +302,8 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
   form.onsubmit=event=>{
     event.preventDefault();const rank=normalizeRank(input.value);
     if(!rank){status.textContent='请输入 R 等级，例如 R3 或 R6+';input.focus();return;}
-    if(!selects.has(rank)){saveRank(rank,readSettings()[band(rank)]||'default');render();}
+    if(rank.replace(/\D/g,'').length>32||!selects.has(rank)&&selects.size>=64){status.textContent='最多 64 项，等级最多 32 位数字。';return;}
+    if(!selects.has(rank)){saveRank(rank,readSettings()[rank.replace('+','')]||readSettings()[band(rank)]||'default');render();}
     input.value='';selects.get(rank).focus();
   };
   function closeEdit(){
@@ -328,18 +342,44 @@ export function mountRankTones({button, preview, stopPreview=()=>{}}) {
   cancel.onclick=()=>{endPlaylist();closeEdit();status.textContent='';};
   removeClip.onclick=()=>{
     const id=local.value;
-    if(!id||!confirm('从本机删除「'+nameOf(id)+'」？使用它的等级将改为普通提示音。'))return;
+    if(!id||!confirm('从本机删除「'+nameOf(id)+'」？使用它的等级将恢复同步铃声或普通提示音。'))return;
     endPlaylist();cancelUndo();const settings=readSettings();
-    for(const key of Object.keys(settings))if(settings[key]===id)settings[key]='default';
+    for(const key of Object.keys(settings))if(settings[key]===id){
+      if(sync.state().confirmed&&!sync.sharedPick(key))delete settings[key];
+      else settings[key]=sync.sharedPick(key)||'default';
+    }
     const wrote=writeSettings(settings),removed=deleteClip(id);
     render();saved(wrote&&removed,'已移除这段本机铃声');
   };
+  function paintSync(action) {
+    const state=sync.state();
+    if(action==='identity'){
+      endPlaylist();cancelUndo();closeEdit();input.value='';status.textContent='';
+      if(dialog.open)dialog.close();
+    }
+    if(action==='remote'||action==='conflict'||action==='draft'){
+      cancelUndo();status.textContent='';
+      if(dialog.open)render();
+    }
+    if(syncText.textContent!==state.label)syncText.textContent=state.label;
+    adopt.hidden=!state.adopt;retry.hidden=!state.retry;
+    syncRow.dataset.mode=state.retry?'retry':state.adopt?'adopt':state.confirmed?'on':'local';
+    const waiting=!state.ready||state.bound&&state.revision===null&&!state.retry;
+    for(const control of [volume,controls,rows,form,devices])control.inert=waiting;
+  }
+  sync=createBotToneSync({
+    legacy:()=>({picks:legacySettings(),volume:localVolume()}),
+    builtin:id=>names.has(id)||cueNames.has(id),clip:clipExists,onChange:paintSync
+  });
+  useProfileVolume(()=>sync.value()?.volume);
+  adopt.onclick=()=>sync.adopt();
+  retry.onclick=()=>void sync.refresh();
   open.onclick=()=>{
     if(dialog.open)return;
-    render();input.value='';status.textContent='';dialog.showModal();dialog.scrollTop=0;
+    paintSync();void sync.refresh();render();input.value='';status.textContent='';dialog.showModal();dialog.scrollTop=0;
   };
   close.onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{endPlaylist();closeEdit();open.focus({preventScroll:true});});
+  dialog.addEventListener('close',()=>{sync.flush();endPlaylist();closeEdit();open.focus({preventScroll:true});});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)endPlaylist();});
   window.addEventListener('pagehide',endPlaylist);
   window.addEventListener('storage',event=>{

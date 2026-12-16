@@ -29,6 +29,72 @@ class DesktopBindingTest(unittest.TestCase):
     def data(self, n=0):
         return dict(pushCode=self.codes[n]['pushCode'], client='a'*16)
 
+    def test_tones_follow_only_the_bound_code_after_web_confirmation(self):
+        import bot_tones as bot
+        a, b = self.accounts
+        a.state['botFilters'] = {'symbol':'BTC'}
+        before = copy.deepcopy(a.state)
+        untouched = b.path.read_bytes()
+        def desktop(raw):
+            return self.bindings.coins(dict(self.data(),request={'op':'bot-tones','request':raw}))
+        self.assertNotIn('botTones',self.bindings.state(dict(pushCode='', client='a'*16)))
+        self.assertIsNone(self.bindings.state(self.data())['botTones']['tones'])
+        value = dict(volume=42,picks={'R2':'tri-tone','band4':'bright','R8+':'long'})
+        first = dict(revision=0,adopt=True,tones=value)
+        for invalid in (first, dict(revision=1,tones=value), dict(revision=0,tones=value)):
+            with self.assertRaises(ValueError): desktop(invalid)
+        with self.assertRaises(ValueError): bot.change(a,dict(revision=0,tones=value),from_web=True)
+        self.assertEqual(bot.change(a,first,from_web=True)['revision'],1)
+        self.assertEqual(self.bindings.state(self.data())['botTones']['tones'],value)
+        self.assertEqual(desktop(dict(revision=1,tones=value))['revision'],1)
+        updated = dict(volume=0,picks={'R0':'default'})
+        self.assertEqual(desktop(dict(revision=1,tones=updated))['revision'],2)
+        self.assertTrue(bot.change(a,first,from_web=True)['conflict'])
+        self.assertTrue(desktop(dict(revision=1,tones=value))['conflict'])
+        self.assertEqual(bot.read(a)['tones'],updated)
+        self.assertIsNone(self.bindings.state(self.data(1))['botTones']['tones'])
+        self.assertEqual(b.path.read_bytes(),untouched)
+        self.assertEqual({k:v for k,v in a.state.items() if not k.startswith('botTone')},before)
+        self.assertEqual(json.loads(a.path.read_bytes())['botTones'],updated)
+        self.assertFalse(self.sent)
+
+    def test_bot_validation_rejects_files_foreign_fields_and_rollback_on_io_error(self):
+        import bot_tones as bot
+        a=self.accounts[0]
+        before=copy.deepcopy(a.state)
+        old_file=a.path.read_bytes()
+        first = dict(adopt=True,revision=0,tones=dict(picks={},volume=17))
+        for value in ({'volume':True,'picks':{}},{'volume':101,'picks':{}},
+                      {'volume':1,'picks':{'R4':'clip-0'}},{'volume':1,'picks':{'R4':'C:/audio.wav'}},
+                      {'volume':1,'picks':{'__proto__':'default'}},{'volume':1,'picks':{'R0':[]}},
+                      {'volume':1,'picks':{'R'+str(i):'desk' for i in range(65)}},
+                      {'volume':1,'picks':{},'audio':'secret'}):
+            with self.assertRaises(ValueError): bot.change(a,dict(first,tones=value),from_web=True)
+        for bad in (dict(first,filters={'symbol':'BTC'}),dict(first,revision=False),
+                    dict(first,adopt=1),dict(first,enabled=True),dict(first,pushCode='12345678')):
+            with self.assertRaises(ValueError): bot.change(a,bad,from_web=True)
+        with patch.object(a,'save',side_effect=OSError('simulated')):
+            with self.assertRaises(OSError): bot.change(a,first,from_web=True)
+        self.assertEqual(a.state,before)
+        self.assertEqual(a.path.read_bytes(),old_file)
+
+    def test_concurrent_web_and_desktop_edits_are_version_checked(self):
+        import bot_tones as bot
+        a=self.accounts[0]
+        bot.change(a,dict(revision=0,adopt=True,tones=dict(volume=1,picks={})),from_web=True)
+        barrier = threading.Barrier(2)
+        replies = []
+        def edit(n):
+            barrier.wait(5)
+            replies.append(bot.change(a,dict(revision=1,tones=dict(volume=n,picks={})),from_web=n==2))
+        threads = [threading.Thread(target=edit,args=(n,)) for n in (2,3)]
+        for t in threads: t.start()
+        for t in threads: t.join(5)
+        self.assertEqual(len(replies),2)
+        self.assertEqual(sum(bool(r.get('conflict')) for r in replies),1)
+        self.assertEqual(replies[0]['tones'],replies[1]['tones'])
+        self.assertEqual(bot.read(a)['revision'],2)
+
     def test_unbound_allows_everything_without_reading_or_writing_any_profile(self):
         self.legacy.data['desktop']['settings']['notify_enabled'] = False
         self.legacy.data['cards']['settings']['notify_enabled'] = False
@@ -112,6 +178,22 @@ class DesktopBindingTest(unittest.TestCase):
             self.assertEqual(request('/internal/desktop-binding',self.data(1))[1]['desktopRules']['cards'],{})
             self.assertEqual(request(BASE+'api/card-decisions',token=code['token'])[1]['decisions'],{'pair-one':'hide'})
             self.assertEqual(request(BASE+'api/coin-blocks',token=self.codes[1]['token'])[1]['desktop']['revision'],0)
+            tone_url=BASE+'api/bot-tones'
+            first=dict(revision=0,adopt=True,tones=dict(picks={'R3':'triple'},volume=29))
+            confirmed=request(tone_url,first,code['token'])[1]
+            self.assertEqual(confirmed['codeSuffix'],code['pushCode'][-4:])
+            desktop=request('/internal/desktop-binding',self.data())[1]
+            self.assertEqual(desktop['botTones']['tones'],first['tones'])
+            self.assertEqual(desktop['desktopRules'],result['desktopRules'])
+            edit=dict(revision=1,tones=dict(picks={'band6':'bright'},volume=0))
+            changed=dict(self.data(),request=dict(op='bot-tones',request=edit))
+            self.assertEqual(request('/internal/coin-rules',changed)[1]['revision'],2)
+            self.assertEqual(request(tone_url,token=code['token'])[1]['tones'],edit['tones'])
+            self.assertIsNone(request(tone_url,token=self.codes[1]['token'])[1]['tones'])
+            self.assertEqual(request('/internal/coin-rules',dict(changed,pushCode=''))[0],400)
+            reloaded=Profiles(self.root/'state',self.root/'config.json',lambda *a:self.sent.append(a))
+            self.assertEqual(DesktopProfiles(reloaded,self.legacy).state(self.data())['botTones']['tones'],edit['tones'])
+            self.assertFalse(self.sent)
         finally:http.shutdown();http.server_close();thread.join()
 
 

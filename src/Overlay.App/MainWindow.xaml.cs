@@ -87,13 +87,13 @@ public partial class MainWindow : Window
             else if(cloudPhase==CloudPhase.Live)opportunityBoard.Update(shownCloud?.Opportunities,true,DateTimeOffset.UtcNow,IsVisible);
         };
         var prefs = Preferences.Load();lastPersisted=prefs;reader.Configure(prefs.DwellSeconds,DateTimeOffset.UtcNow);DwellLabel.Text=reader.Seconds+"s";
-        toneProfile=prefs.RankTones?.Checked()??ToneProfile.Default;
+        InitializeBotPreferences(prefs);
         opportunityBoard.SetListView(prefs.OpportunityListView);
         opportunityBoard.ListViewChanged+=SavePreferences;
         Width = double.IsFinite(prefs.Width) ? Math.Clamp(prefs.Width, 300, 1200) : 360;
         Height = double.IsFinite(prefs.Height) ? Math.Clamp(prefs.Height, 120, 1200) : 460;
         MessageList.ItemsSource=displayed; AutoScroll.IsChecked=prefs.AutoScroll;AutoJoined.IsChecked=prefs.AutoListenJoined;pinnedChatId=prefs.PinnedChatId;
-        Pin.IsChecked = prefs.Topmost; Topmost = prefs.Topmost; Sound.IsChecked = prefs.Sound;
+        Pin.IsChecked = prefs.Topmost; Topmost = prefs.Topmost; Sound.IsChecked = prefs.Sound;UpdateBotButtons();
         FontChoice.ItemsSource = Fonts.SystemFontFamilies.OrderBy(f => f.Source).ToArray();
         FontChoice.SelectedItem = Fonts.SystemFontFamilies.FirstOrDefault(f => f.Source == prefs.Font) ?? Fonts.SystemFontFamilies.FirstOrDefault(f=>f.Source=="Segoe UI") ?? Fonts.SystemFontFamilies.First();
         FontScale.Value = double.IsFinite(prefs.FontSize) ? Math.Clamp(prefs.FontSize, 12, 32) : 16;
@@ -187,6 +187,7 @@ public partial class MainWindow : Window
                     focusCloudLatest=true;
                     renderedRevision=-1;
                 }
+                if(shownCloud?.BotTones is {} incoming)ReceiveBotTones(incoming);
                 opportunityBoard.Rules=shownCloud?.Rules??DesktopRuleDecisions.Blocked;
                 var code=pushBinding?.Code;
                 opportunityBoard.ManageRules=opportunitySource.CanManage&&code is {Length:8}?request=>SendScopedCoinRulesAsync(code,request):null;
@@ -205,24 +206,25 @@ public partial class MainWindow : Window
                     if(cloud.Pinned is { } newPin)
                     {
                         foreach(var older in cloud.PinnedHistory.Where(pin=>pin.Id!=newPin.Id && pin.SentAt<=newPin.SentAt).OrderBy(pin=>pin.SentAt))
-                            zoneSound.Observe(older,spotZone);
-                        var hasNewRoute=zoneSound.Observe(newPin,spotZone);
+                            zoneSound.Observe(older,spotZone,localFilters);
+                        var hasNewRoute=zoneSound.Observe(newPin,spotZone,localFilters);
                         cloudPinAdded=hasNewRoute && newPin.SentAt>origin.StartedAt && newPin.SentAt>soundAfter && newPin.SentAt>=zoneSelectedAt && cloud.Rules.SoundMessage(newPin.Id);
                     }
                     pinnedChatId=cloud.PinnedGroupId;pinnedLatest=cloud.Pinned;renderedRevision=-1;UpdatePinnedChoices();
                 }
             }
             var audible=new List<IncomingMessage>();
-            if(cloudPinAdded&&pinnedLatest is not null)audible.Add(pinnedLatest);
+            if(cloudPinAdded&&pinnedLatest is not null&&BotMessageZone.Project(pinnedLatest,spotZone,localFilters) is {} eligiblePin)audible.Add(eligiblePin);
             var acceptedGroups=new HashSet<string>(StringComparer.Ordinal);
             foreach (var message in messages)
             {
                 try {
                     if(selectedChats.Contains(message.SourceId) && store.Add(message,message.SourceId,DateTimeOffset.UtcNow,latestOnly:message.SourceId==pinnedChatId))
                     {
-                        var soundsInZone=zoneSound.Observe(message,spotZone);
+                        var soundsInZone=zoneSound.Observe(message,spotZone,localFilters);
                         if(soundsInZone && message.SentAt>=zoneSelectedAt && (current is not CloudMessageSource cloudMessage ||
-                            message.SentAt>cloudMessage.StartedAt && message.SentAt>soundAfter && shownCloud?.Rules.SoundMessage(message.Id)==true))audible.Add(message);
+                            message.SentAt>cloudMessage.StartedAt && message.SentAt>soundAfter && shownCloud?.Rules.SoundMessage(message.Id)==true)&&
+                            BotMessageZone.Project(message,spotZone,localFilters) is {} eligible)audible.Add(eligible);
                         acceptedGroups.Add(message.SourceId);
                         if(current.IsRealConnection){realMessages++;lastMessageChatId=message.SourceId;lastAcceptedType=message.MessageType;lastReadable=message.Text.Length>0 && !message.Text.StartsWith("[该消息类型") && !message.Text.StartsWith("[正文格式") && !message.Text.StartsWith("[接口未提供");reception.RecordAccepted(message,true,lastReadable,DateTimeOffset.UtcNow);}
                     }
@@ -277,7 +279,7 @@ public partial class MainWindow : Window
         alignLatestAfterLayout=true;
         followingPaused=false;
         readingIdleTimer.Stop();
-        EmptyHint.Text=spotZone?"暂无 SS 现货消息":"暂无新消息";
+        UpdateEmptyHint();
         Render();
         EmptyHint.Visibility=displayed.Count==0?Visibility.Visible:Visibility.Collapsed;
     }
@@ -298,7 +300,7 @@ public partial class MainWindow : Window
         var pinned=pinnedLatest;
         if(pinned is not null && !rules.ShowMessage(pinned.Id))pinned=null;
         var visiblePins=(shownCloud is {} archiveSource?archiveSource.PinnedHistory.Where(m=>pinnedAuthorized&&m.SourceId==pinnedChatId&&rules.ShowMessage(m.Id)):(pinned is null?Array.Empty<IncomingMessage>():new[]{pinned}))
-            .OrderByDescending(m=>m.SentAt).Take(5).Reverse().Select(m=>BotMessageZone.Project(m,spotZone)).OfType<IncomingMessage>().ToArray();
+            .OrderByDescending(m=>m.SentAt).Take(5).Reverse().Select(m=>BotMessageZone.Project(m,spotZone,localFilters)).OfType<IncomingMessage>().ToArray();
         pinned=visiblePins.LastOrDefault();
         var nextPins=System.Text.Json.JsonSerializer.Serialize(visiblePins);
         if(nextPins!=visiblePinSignature)
@@ -316,7 +318,7 @@ public partial class MainWindow : Window
         
         PinnedStatus.Text=pinnedChatId.Length==0?"未选择置顶群":!pinnedAuthorized?"该群当前不在已核实的监听列表，已暂停展示":pinned is null?"暂无未屏蔽的置顶记录":"置顶最近5条 · 向上滚动查看历史，最新在最下面";
         readingQueue=items.Where(m=>m.SourceId!=pinnedChatId && selectedChats.Contains(m.SourceId))
-            .Select(m=>BotMessageZone.Project(m,spotZone)).OfType<IncomingMessage>().OrderBy(m=>m.SentAt).ToArray();
+            .Select(m=>BotMessageZone.Project(m,spotZone,localFilters)).OfType<IncomingMessage>().OrderBy(m=>m.SentAt).ToArray();
         reader.Synchronize(readingQueue.Select(m=>m.Id),DateTimeOffset.UtcNow);
         if(focusCloudLatest && readingQueue.Length>0)
         {
@@ -340,11 +342,18 @@ public partial class MainWindow : Window
         // The store already bounds this history to 100. Let the viewport decide
         // how many messages are visible instead of reserving three slots.
         var target=readingQueue;
-        if(displayed.Select(m=>m.Id).SequenceEqual(target.Select(m=>m.Id))){if(resetScroll)RequestContentLayout(id);return;}
+        static bool Unchanged(IncomingMessage a,IncomingMessage b)=>ReferenceEquals(a,b)||
+            (a.Id==b.Id&&a.Text==b.Text&&a.Card?.Title==b.Card?.Title&&a.Card?.Body==b.Card?.Body&&
+             (a.Card?.Buttons??[]).SequenceEqual(b.Card?.Buttons??[]));
+        if(displayed.Count==target.Length&&displayed.Zip(target,Unchanged).All(same=>same)){if(resetScroll)RequestContentLayout(id);return;}
         RetainVisibleRow(target.Select(m=>m.Id));
         synchronizingScroll=true;
         for(var i=displayed.Count-1;i>=0;i--)if(!target.Any(m=>m.Id==displayed[i].Id))displayed.RemoveAt(i);
-        for(var i=0;i<target.Length;i++)if(i>=displayed.Count || displayed[i].Id!=target[i].Id)displayed.Insert(i,target[i]);
+        for(var i=0;i<target.Length;i++)
+        {
+            if(i>=displayed.Count||displayed[i].Id!=target[i].Id)displayed.Insert(i,target[i]);
+            else if(!Unchanged(displayed[i],target[i]))displayed[i]=target[i];
+        }
         while(displayed.Count>target.Length)displayed.RemoveAt(displayed.Count-1);
         EmptyHint.Visibility=displayed.Count==0?Visibility.Visible:Visibility.Collapsed;
         RequestContentLayout(resetScroll?id:null);
@@ -444,23 +453,10 @@ public partial class MainWindow : Window
         if (connection.ShowDialog() == true && connection.Settings is { } settings) await ConnectSettingsAsync(settings);
         credentials.Secret = "";
     }
-    private void PreferenceChanged(object sender, RoutedEventArgs e) { if (!ready) return; Topmost = Pin.IsChecked == true; dragYield?.IntentChanged();SavePreferences(); }
+    private void PreferenceChanged(object sender, RoutedEventArgs e) { if (!ready) return; Topmost = Pin.IsChecked == true; dragYield?.IntentChanged();UpdateBotButtons();SavePreferences(); }
     private void FontChanged(object sender, SelectionChangedEventArgs e) { if (!ready) return; if (FontChoice.SelectedItem is FontFamily family) MessageList.FontFamily = family; RequestContentLayout();SavePreferences(); }
     private void SizeChangedHandler(object sender, RoutedPropertyChangedEventArgs<double> e) { if (!ready) return; MessageList.FontSize = FontScale.Value;RequestContentLayout(); SavePreferences(); }
     private void SoundClick(object sender, RoutedEventArgs e) => audio.Play("",toneProfile.Volume);
-    private void ToneSettingsClick(object sender,RoutedEventArgs e)
-    {
-        var dialog=new ToneSettingsWindow(toneProfile,audio.PathName){Owner=settingsWindow??this};
-        toneSettings=dialog;
-        try
-        {
-            if(dialog.ShowDialog()==true)
-            {
-                toneProfile=dialog.Profile;SavePreferences();
-            }
-        }
-        finally{toneSettings=null;}
-    }
     private void PositionClick(object sender, RoutedEventArgs e) => PlaceTopRight();
     private Rect CurrentWorkArea()
     {
@@ -495,7 +491,7 @@ public partial class MainWindow : Window
         if(App.SmokeMode && Preferences.ContractPath is null)return;
         if(Preferences.LoadState is not ("loaded" or "missing" or "not_loaded")){Status.Text=$"设置读取失败（{Preferences.LoadState}），原文件已保留；暂停保存";return;}
         var next=new Preferences{Width=Width,MessagePaneWidth=OpportunityArea.Visibility==Visibility.Visible?Math.Max(300,Width-CardsColumn.Width.Value):null,Height=Height,Topmost=Pin.IsChecked==true,Sound=Sound.IsChecked==true,AutoRecovery=AutoRecovery.IsChecked==true,Font=MessageList.FontFamily.Source,FontSize=FontScale.Value,Opacity=OpacityScale.Value/100,AutoScroll=AutoScroll.IsChecked==true,DwellSeconds=reader.Seconds,AudioPath=audio.PathName,AutoListenJoined=AutoJoined.IsChecked==true,PinnedChatId=pinnedChatId,OpportunityListView=opportunityBoard.IsListView};
-        next=next with{RankTones=toneProfile==ToneProfile.Default?null:toneProfile};
+        next=next with{RankTones=unboundTones==ToneProfile.Default?null:unboundTones};
         if(next==lastPersisted && pendingPreferences is null)return;
         if(App.SmokeMode){if(next.Save())lastPersisted=next;return;}
         pendingPreferences=next;preferenceTimer.Stop();preferenceTimer.Start();
@@ -766,6 +762,7 @@ public partial class MainWindow : Window
         EnableOpportunityBoard();
         store.Start(DateTimeOffset.UtcNow.AddMinutes(-30));
         var code=pushBinding?.Code??"";
+        if(code!=activeBotCode)SwitchBotProfile(code);
         var cloud=App.SmokeMode&&bindingSourceFactory is not null?bindingSourceFactory(code):new CloudMessageSource(pushCode:code);source=cloud;cloud.Activity+=ScheduleRead;opportunityTimer.Start();await ReadAsync();
     }
     private void EnableOpportunityBoard()

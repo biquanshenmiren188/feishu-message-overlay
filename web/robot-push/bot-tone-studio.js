@@ -143,13 +143,17 @@ function storeClips(){
 export function deleteClip(id){
   clips.delete(id);return storeClips();
 }
-export function getVolume(){return volume;}
+let profileVolume;
+export function useProfileVolume(read){profileVolume=read;}
+export function localVolume(){return volume;}
+export function getVolume(){return profileVolume?.()??volume;}
 export function setVolume(v){
   volume=Math.max(0,Math.min(100,Math.round(v)));
   try{localStorage.setItem(volumeKey,String(volume));return true;}catch{return false;}
 }
 const adjusted=new WeakMap();
 export function withVolume(ctx,original){
+  const volume=getVolume();
   if(volume===100||!original)return original;
   const old=adjusted.get(original);
   if(old&&old.volume===volume&&old.ctx===ctx)return old.buffer;

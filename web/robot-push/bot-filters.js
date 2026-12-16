@@ -1,12 +1,12 @@
 const endpoint = '/radar/push-test/api/bot-filters';
-const revisionKey = 'radar-bot-filters-revision';
+const localStatus = '仅保存在本机，不同步到其他设备。';
 const exchanges = ['BINANCE', 'BYBIT', 'BITGET', 'GATE', 'OKX', 'ASTER', 'HYPERLIQUID'];
 const strategies = ['SF', 'FS', 'FF', 'SS'];
 const empty = () => ({symbol: '', minRank: null, strategies: [], buyExchanges: [], sellExchanges: []});
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const eventName = 'radar-bot-filters-changed';
 let scope, view, watching = false, published = '';
-const finishing = new Map();
+
 
 export function botProfileToken() {
   try {
@@ -15,20 +15,22 @@ export function botProfileToken() {
   } catch { return ''; }
 }
 
+// Device-only storage never contains the account credential or the 8-digit code.
+export async function botDeviceKey(auth) {
+  const app = globalThis.matchMedia?.('(display-mode: standalone)').matches ||
+    globalThis.navigator?.standalone || globalThis.location?.pathname.startsWith('/radar/push-test/') ? 'app-' : 'web-';
+  if (!auth) return app + 'guest';
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(auth)));
+  return app + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function current() {
   const auth = botProfileToken();
   if (scope?.auth !== auth) {
-    const previous = scope;
-    if (previous) clearTimeout(previous.timer);
-    scope = finishing.get(auth) || {auth, filters: empty(), ready: !auth, pending: {}, busy: false, timer: null, status: ''};
-    finishing.delete(auth);
-    if (previous?.auth && (previous.busy || Object.keys(previous.pending).length)) {
-      finishing.set(previous.auth, previous);
-      if (Object.keys(previous.pending).length) void sync(previous);
-    }
+    scope?.controller?.abort();
+    const own = scope = {auth, filters:empty(), ready:false, status:'正在读取本机筛选…'};
     published = '';
-    const initial = scope;
-    queueMicrotask(() => { if (scope === initial) { publish(); void sync(initial); } });
+    queueMicrotask(() => { if (scope === own) { publish(); void restore(own); } });
   }
   return scope;
 }
@@ -45,114 +47,90 @@ function publish() {
   window.dispatchEvent(new CustomEvent(eventName, {detail: {filters, ready}}));
 }
 
-// Keep unacknowledged edits through reloads, isolated by browser tab and by
-// profile. The storage key contains a digest, never the bearer credential.
-async function restoreDraft(own) {
-  if (own.checkedDraft) return;
-  own.checkedDraft = true;
-  try {
-    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(own.auth)));
-    own.draftKey = 'radar-bot-filter-draft-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
-    const draft = JSON.parse(sessionStorage.getItem(own.draftKey) || '{}');
-    const fields = empty();
-    for (const key of Object.keys(fields)) {
-      if (Object.hasOwn(draft, key)) own.pending[key] = draft[key];
-    }
-  } catch { /* A restricted storage environment still saves directly to the server. */ }
-}
-
-function storeDraft(own) {
-  if (!own.draftKey) return;
-  try {
-    const edits = {...own.sending, ...own.pending};
-    if (Object.keys(edits).length) sessionStorage.setItem(own.draftKey, JSON.stringify(edits));
-    else sessionStorage.removeItem(own.draftKey);
-  } catch { /* Keep the in-memory retry queue. */ }
-}
-
-async function sync(own) {
-  if (!own.auth || own.busy) return;
-  clearTimeout(own.timer);
-  own.busy = true;
-  await restoreDraft(own);
-  const changes = own.ready && Object.keys(own.pending).length ? own.pending : null;
-  own.sending = changes;
-  if (changes) own.pending = {};
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  let ok = false;
-  try {
-    const response = await fetch(endpoint, {
-      method: changes ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + own.auth,
-        ...(changes ? {'Content-Type': 'application/json'} : {})},
-      body: changes ? JSON.stringify({changes}) : undefined,
-      cache: 'no-store', redirect: 'error', signal: controller.signal, keepalive: !!changes
-    });
-    if (!response.ok) throw Error('sync');
-    const {filters} = await response.json();
-    if (!filters || typeof filters.symbol !== 'string' ||
-        !(filters.minRank === null || Number.isSafeInteger(filters.minRank)) ||
-        !['strategies', 'buyExchanges', 'sellExchanges'].every(field => Array.isArray(filters[field]))) throw Error('format');
-    own.filters = {...filters, ...own.pending};
-    own.ready = true;
-    own.status = Object.keys(own.pending).length ? '正在保存…' : '已同步到当前推送码';
-    ok = true;
-    if (changes) {
-      try { localStorage.setItem(revisionKey, String(Date.now()) + Math.random()); } catch { /* Other tabs refresh on focus. */ }
-    }
-  } catch {
-    if (changes) own.pending = {...changes, ...own.pending};
-    own.status = own.ready ? (Object.keys(own.pending).length ? '修改尚未同步，将自动重试' : '暂时无法刷新，保留已载入的设置') :
-      '暂时无法读取当前推送码的筛选，将自动重试';
-  } finally {
-    clearTimeout(timeout);
-    own.busy = false;
-    own.sending = null;
-    storeDraft(own);
-    if (own === current()) publish();
-    if (ok && (Object.keys(own.pending).length || (own === scope && own.refreshAfterSync))) {
-      own.refreshAfterSync = false;
-      void sync(own);
-    }
-    else if (!ok && (scope === own || Object.keys(own.pending).length)) own.timer = setTimeout(() => void sync(own), 10000);
-    else if (finishing.get(own.auth) === own) finishing.delete(own.auth);
+function validated(value) {
+  if (!value || typeof value.symbol !== 'string' || [...value.symbol].length > 200 ||
+      !(value.minRank === null || (Number.isSafeInteger(value.minRank) && value.minRank >= 0))) return null;
+  const clean = {symbol:value.symbol, minRank:value.minRank};
+  for (const field of ['strategies', 'buyExchanges', 'sellExchanges']) {
+    const list = value[field], allowed = field === 'strategies' ? strategies : exchanges;
+    if (!Array.isArray(list) || !list.every(item=>allowed.includes(item))) return null;
+    clean[field] = [...new Set(list)];
   }
+  return clean;
+}
+
+function local(own) {
+  try { return own.key && validated(JSON.parse(localStorage.getItem(own.key))); }
+  catch { return null; }
+}
+
+function persist(own) {
+  try {
+    if (own.key) {
+      localStorage.setItem(own.key, JSON.stringify(own.filters));
+      own.status = localStatus;
+      return;
+    }
+  } catch {}
+  own.status = '本页生效，浏览器未能保存。';
+}
+
+async function restore(own) {
+  try { own.key = 'radar-bot-local-filters-v1-' + await botDeviceKey(own.auth); }
+  catch { /* Restricted context: memory only. */ }
+  if (scope !== own || own.auth !== botProfileToken()) return;
+  let snapshot = local(own);
+  // One read-only migration for existing users. This client never sends filters.
+  if (own.auth && !snapshot) {
+    const control = own.controller = new AbortController();
+    const timeout = setTimeout(()=>control.abort(), 3500);
+    try {
+      const response = await fetch(endpoint, {headers:{Authorization:'Bearer '+own.auth},
+        signal:control.signal, cache:'no-store', redirect:'error'});
+      if (response.ok) snapshot = validated((await response.json()).filters);
+    } catch {}
+    finally { clearTimeout(timeout); }
+    if (scope !== own || own.auth !== botProfileToken() || own.ready) return;
+    snapshot = local(own) || snapshot;
+    try {
+      const key = 'radar-bot-filter-draft-' + own.key.split('-').at(-1);
+      const draft = JSON.parse(sessionStorage.getItem(key));
+      if (draft) snapshot = validated({...empty(), ...snapshot, ...draft}) || snapshot;
+      if (snapshot) sessionStorage.removeItem(key);
+    } catch {}
+  }
+  own.ready = true;
+  if (snapshot || !own.auth) {
+    own.filters = snapshot || empty();
+    persist(own);
+  } else own.status = '旧筛选暂未导入。可以直接设置本机筛选。';
+  publish();
 }
 
 function update(changes) {
   const own = current();
-  if (!own.ready || !Object.entries(changes).some(([key, value]) => !same(own.filters[key], value))) return;
+  if (!own.ready || !Object.entries(changes).some(([key,value]) => !same(own.filters[key],value))) return;
   own.filters = {...own.filters, ...changes};
-  if (own.auth) {
-    Object.assign(own.pending, changes);
-    storeDraft(own);
-    own.status = '正在保存…';
-    clearTimeout(own.timer);
-    own.timer = setTimeout(() => void sync(own), 250);
-  }
+  persist(own);
   publish();
 }
 
 function watch() {
   if (watching) return;
   watching = true;
-  const refresh = () => void sync(current());
   const check = () => { current(); };
   document.addEventListener('radar-profile-changing', () => { check(); queueMicrotask(check); });
   document.addEventListener('radar-profile-ready', check);
   window.addEventListener('storage', event => {
-    if (event.key === revisionKey || event.key === null) {
-      const own = current();
-      // A request already in flight can return a snapshot from before the other tab's edit.
-      if (own.busy) own.refreshAfterSync = true;
-      else void sync(own);
-    }
-    else if (['radar-settings-signed-out', 'radar-test-token', 'radar-settings-token'].includes(event.key)) check();
+    const own = current();
+    if (event.key !== null && event.key !== own.key) return;
+    own.filters = local(own) || empty();
+    own.ready = true;
+    own.status = localStatus;
+    publish();
   });
-  window.addEventListener('online', refresh);
-  window.addEventListener('focus', refresh);
-  window.addEventListener('pagehide', () => { if (scope && Object.keys(scope.pending).length) void sync(scope); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  window.addEventListener('focus', check);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   check();
 }
 
@@ -249,7 +227,7 @@ export function mountBotFilters(heading, {onChange} = {}) {
   const footer = el('div');
   footer.className = 'bot-filter-footer';
   footer.append(reset, status);
-  const help = el('p', '同一项内可多选，各项条件须同时满足。「不限」只清除等级条件，「重置筛选」清除所有条件。手机系统推送和独立报警使用各自的设置。');
+  const help = el('p', '筛选仅在本机生效。同一项内可多选，各项条件须同时满足。「不限」只清除等级条件，「重置筛选」清除所有条件。手机系统推送和独立报警使用各自的设置。');
   help.className = 'bot-filter-help';
   panel.append(help, controls, footer);
   view = {paint() {
@@ -258,7 +236,7 @@ export function mountBotFilters(heading, {onChange} = {}) {
     const rankText = filters.minRank === null ? '等级不限' : '只看 R' + filters.minRank + ' 及以上';
     const description = own.ready
       ? rankText + '。本区消息、卡片和列表同步筛选。开启本页提示音后，只有符合条件的新消息才响。'
-      : own.status || '正在读取当前推送码的筛选…';
+      : own.status || '正在读取本机筛选…';
     if (summary.textContent !== description) summary.textContent = description;
     more.textContent = extras ? '更多筛选 · ' + extras : '更多筛选';
     rankButtons.forEach((button, i) => {
@@ -270,13 +248,13 @@ export function mountBotFilters(heading, {onChange} = {}) {
     controls.disabled = !own.ready;
     reset.disabled = !own.ready || (!extras && filters.minRank === null);
     fields.forEach(paint => paint(filters));
-    status.textContent = own.auth ? (own.status || '正在读取当前推送码的筛选…') : '当前页生效。连接推送码后可跨设备保存。';
+    status.textContent = own.status;
   }};
   view.paint();
   function expand(open) {
     panel.hidden = !open;
     more.setAttribute('aria-expanded', String(open));
-    if (open || Object.keys(current().pending).length) void sync(current());
+    current();
   }
   more.addEventListener('click', () => expand(panel.hidden));
   custom.addEventListener('click', () => {

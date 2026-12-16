@@ -64,7 +64,7 @@ public partial class MainWindow
         if(pushBinding.Code!=code||source!=cloud)throw new InvalidOperationException("推送码已切换，请重新打开管理窗口。");
         var root=response.RootElement;
         if(!root.TryGetProperty("ok",out var ok)||!ok.GetBoolean())throw new InvalidOperationException(root.TryGetProperty("error",out var error)?error.GetString():"规则服务暂不可用");
-        if(JsonSerializer.SerializeToElement(request).GetProperty("op").GetString()!="state")cloud.InvalidateRules();
+        if(JsonSerializer.SerializeToElement(request).GetProperty("op").GetString() is not ("state" or "bot-tones"))cloud.InvalidateRules();
         return root.GetProperty("data").Clone();
     }
 }

@@ -12,13 +12,16 @@ internal sealed class ToneSettingsWindow : Window
     private readonly AlertAudio preview=new();
     private readonly DispatcherTimer sequence=new(){Interval=TimeSpan.FromMilliseconds(1180)};
     private readonly StackPanel rows=new();
-    private readonly Slider volume=new(){Minimum=0,Maximum=100,TickFrequency=5,IsSnapToTickEnabled=true,VerticalAlignment=VerticalAlignment.Center};
+    private readonly Slider volume=new(){Minimum=0,Maximum=100,TickFrequency=1,IsSnapToTickEnabled=true,VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock value=Text("",13);
     private readonly TextBlock status=Text("未单独设置的等级沿用当前提示音。同批只响一次。",12);
-    private readonly Button listen=ActionButton("连播 8 款"), recommend=ActionButton("一键推荐");
+    private readonly Button listen=ActionButton("连播 15 款"), recommend=ActionButton("一键推荐");
     private readonly TextBox exact=new(){Width=84,Padding=new(7,5,7,5),MaxLength=34,Margin=new(0,0,8,0),VerticalContentAlignment=VerticalAlignment.Center};
     private Dictionary<string,string> choices;
     private Dictionary<string,string>? previous;
+    private readonly CheckBox enabled=new(){Content="本机新消息提醒",VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
+    internal Func<ToneProfile,bool,Task<string?>>? Commit{get;init;}
+    private bool saving;
     private int index;
     private bool playing;
     internal ToneProfile Profile=>new(){Volume=(int)volume.Value,Picks=new(choices,StringComparer.Ordinal)};
@@ -28,9 +31,9 @@ internal sealed class ToneSettingsWindow : Window
     private static Button ActionButton(string caption)=>new(){Content=caption,Margin=new(0,0,6,0),Padding=new(9,4,9,4),MinHeight=32,
         Background=Ink("#F4F8FD"),Foreground=Ink("#174C88"),BorderBrush=Ink("#C5D5E7"),BorderThickness=new(1)};
     private static void Add(DockPanel panel,UIElement element,Dock side){DockPanel.SetDock(element,side);panel.Children.Add(element);}
-    internal ToneSettingsWindow(ToneProfile profile,string fallback)
+    internal ToneSettingsWindow(ToneProfile profile,string fallback,bool sound=false,string sync="未绑定推送码 · 设置仅保存在本机")
     {
-        Title="铃声设置";Width=554;Height=588;MinWidth=464;MinHeight=320;
+        Title="铃声设置";Width=564;Height=634;MinWidth=482;MinHeight=376;
         MaxHeight=Math.Max(MinHeight,SystemParameters.WorkArea.Height-32);WindowStartupLocation=WindowStartupLocation.CenterOwner;
         Background=Brushes.White;FontFamily=new FontFamily("Microsoft YaHei UI");FontSize=13;
         ResizeMode=ResizeMode.CanResize;ShowInTaskbar=false;
@@ -40,20 +43,35 @@ internal sealed class ToneSettingsWindow : Window
         var head=new DockPanel{Margin=new(0,0,0,10)};
         var title=Text("分级提示音",19);title.FontWeight=FontWeights.SemiBold;
         Add(head,recommend,Dock.Right);Add(head,listen,Dock.Right);head.Children.Add(title);Add(root,head,Dock.Top);
-        var sound=new DockPanel{Margin=new(0,4,6,4)};
+        enabled.IsChecked=sound;
+        var line=new DockPanel{Margin=new Thickness(0,0,6,7)};
+        Add(line,enabled,Dock.Left);line.Children.Add(Text(sync,12));Add(root,line,Dock.Top);
+        var soundRow=new DockPanel{Margin=new(0,4,6,4)};
         var vol=Text("提示音量",13);vol.Margin=new(0,0,12,0);value.Width=48;value.TextAlignment=TextAlignment.Right;
-        Add(sound,vol,Dock.Left);Add(sound,value,Dock.Right);sound.Children.Add(volume);
+        Add(soundRow,vol,Dock.Left);Add(soundRow,value,Dock.Right);soundRow.Children.Add(volume);
         AutomationProperties.SetName(volume,"提示音量");volume.Value=profile.Volume;
         volume.ValueChanged+=(_,_)=>{value.Text=$"{volume.Value:0}%";StopPreview();};
-        value.Text=$"{volume.Value:0}%";Add(root,sound,Dock.Top);
+        value.Text=$"{volume.Value:0}%";Add(root,soundRow,Dock.Top);
         var footer=new DockPanel{Margin=new(0,8,0,0)};
         var save=ActionButton("保存设置");save.Background=Ink("#125DB7");save.BorderBrush=save.Background;save.Foreground=Brushes.White;
-        save.Click+=(_,_)=>DialogResult=true;
+        save.Click+=async (_,_)=>
+        {
+            if(saving)return;
+            StopPreview();
+            if(choices.Count>64){status.Text="最多保存 64 项，请移除部分单独设置。";return;}
+            saving=true;root.IsEnabled=false;save.Content="保存中…";
+            string? error=null;
+            try{if(Commit!=null)error=await Commit(Profile,enabled.IsChecked==true);}
+            catch(Exception){error="暂时无法保存，请检查网络后重试。";}
+            finally{saving=false;root.IsEnabled=true;save.Content="保存设置";}
+            if(error==null){DialogResult=true;return;}
+            status.Foreground=Ink("#AE351B");status.Text=error;
+        };
         var cancel=ActionButton("取消");cancel.IsCancel=true;
         var reset=ActionButton("全部沿用默认");reset.Click+=(_,_)=>{StopPreview();choices.Clear();Changed();BuildRows();};
         Add(footer,save,Dock.Right);Add(footer,cancel,Dock.Right);Add(footer,reset,Dock.Left);
         Add(root,footer,Dock.Bottom);
-        var note=Text("本机保存。导入支持 2 MB 内的 WAV / MP3，原文件请保留。",12);
+        var note=Text("提醒开关和导入的 WAV / MP3（≤ 2 MB）仅本机有效，原文件请保留。",12);
         note.Margin=new(0,7,0,1);Add(root,note,Dock.Bottom);
         var custom=new DockPanel{Margin=new(0,5,0,0),LastChildFill=false};
         var label=Text("单独设置等级",13);label.Margin=new(0,0,8,0);
@@ -67,12 +85,12 @@ internal sealed class ToneSettingsWindow : Window
         listen.Click+=(_,_)=>{if(sequence.IsEnabled)StopPreview();else{index=0;Next();sequence.Start();}};
         recommend.Click+=(_,_)=>Recommend();
         sequence.Tick+=(_,_)=>Next();
-        Closing+=(_,_)=>StopPreview();
+        Closing+=(_,e)=>{e.Cancel=saving;StopPreview();};
         Closed+=(_,_)=>preview.Dispose();
     }
     private void Changed()
     {
-        previous=null;recommend.Content="一键推荐";status.Text="点击「保存设置」后生效，取消会保留原设置。";
+        status.Foreground=Ink("#496782");previous=null;recommend.Content="一键推荐";status.Text="点击「保存设置」后生效，取消会保留原设置。";
     }
     internal void Recommend()
     {
@@ -116,7 +134,9 @@ internal sealed class ToneSettingsWindow : Window
         var select=new ComboBox{MinHeight=34,Padding=new(5,3,5,3),Margin=new(0,0,8,0),VerticalContentAlignment=VerticalAlignment.Center};
         AutomationProperties.SetName(select,caption+" 提示音");
         void Option(string id,string title){var item=new ComboBoxItem{Content=title,Tag=id,ToolTip=title};select.Items.Add(item);if(chosen==id)select.SelectedItem=item;}
-        Option("",extra?"沿用分档设置":"默认提示音");
+        if(extra)Option("","沿用分档设置");
+        Option("default","默认提示音");
+        if(!extra&&chosen=="")select.SelectedIndex=0;
         foreach(var cue in SignalBands.Cues)Option(cue.Id,cue.Title);
         if(select.SelectedIndex<0)Option(chosen,Path.GetFileName(chosen)+(File.Exists(chosen)?"":"（文件缺失）"));
         select.SelectionChanged+=(_,_)=>{if(select.SelectedItem is ComboBoxItem{Tag:string id}){StopPreview();choices[key]=id;Changed();}};
@@ -155,7 +175,7 @@ internal sealed class ToneSettingsWindow : Window
     }
     internal void StopPreview()
     {
-        sequence.Stop();listen.Content="连播 8 款";
+        sequence.Stop();listen.Content="连播 15 款";
         if(!playing)return;
         playing=false;preview.Stop();status.Text="试听已停止。";
     }

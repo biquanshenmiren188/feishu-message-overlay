@@ -29,11 +29,11 @@ internal static class SignalBands
     internal static readonly string[] Suggested=["tap","desk","drop","triple","steps","swap","long"];
     internal static readonly (string Id,string Title)[] Cues=[
         ("desk","办公双叮（钉钉风格）"),("bright","清亮双叮（钉钉风格）"),("tap","木琴轻点"),("drop","水晶叮咚"),
-        ("triple","快速三连"),("steps","四音上行"),("swap","高低交替"),("long","两短一长")];
+        ("triple","快速三连"),("steps","四音上行"),("swap","高低交替"),("long","两短一长"),
+        ("tri-tone","苹果经典三音（合成）"),("glass","玻璃叮咚"),("mallet","木琴短句"),("echo","清亮回声"),
+        ("chime","清脆双音"),("pulse","短促三音"),("rise","上行铃音")];
     internal static int Band(double? rank)=>rank switch{>=10=>6,>=6=>5,>=4=>4,>=3=>3,>=2=>2,>=1=>1,_=>0};
     internal static (string Edge,string Ink) Colors(double? level)=>level is null?("#8B95A5","#596271"):Palette[Band(level)];
-    private static readonly Regex Marker=new(@"(?:^|[^a-zA-Z0-9_])[RrＲｒ]([0-9０-９]+)\b([+＋]*)",
-        RegexOptions.CultureInvariant|RegexOptions.NonBacktracking);
     internal static string? Exact(string? raw)
     {
         var key=(raw??"").Trim().Normalize(System.Text.NormalizationForm.FormKC).ToUpperInvariant();
@@ -41,8 +41,9 @@ internal static class SignalBands
         var digits=key.TrimStart('R').TrimEnd('+').TrimStart('0');
         return "R"+(digits.Length==0?"0":digits)+(key.EndsWith('+')?"+":"");
     }
-    internal static bool Known(string? id)=>id is ""||Cues.Any(c=>c.Id==id)||Local(id);
-    private static bool Local(string? path)=>path is {Length:>3 and <=1024}&&char.IsAsciiLetter(path[0])&&path[1]==':'&&
+    internal static bool Portable(string? id)=>id is "default"||Cues.Any(c=>c.Id==id);
+    internal static bool Known(string? id)=>id is ""||Portable(id)||Local(id);
+    internal static bool Local(string? path)=>path is {Length:>3 and <=1024}&&char.IsAsciiLetter(path[0])&&path[1]==':'&&
         Path.IsPathFullyQualified(path)&&Path.GetExtension(path).ToLowerInvariant() is ".mp3" or ".wav";
     internal static string? FileOf(string id)=>Cues.Any(c=>c.Id==id)?
         Path.Combine(AppContext.BaseDirectory,"audio","bot",id+".wav"):Local(id)?id:null;
@@ -54,19 +55,17 @@ internal static class SignalBands
         {
             var message=BotMessageZone.Project(original,spot);
             if(message is null)continue;
-            var text=(message.Card?.Title??"")+"\n"+(message.Card?.Body??message.Text);
-            foreach(Match match in Marker.Matches(text))
+            foreach(var rank in BotDisplayFilters.RankTags(message))
             {
-                var digits=match.Groups[1].Value.Normalize(System.Text.NormalizationForm.FormKC).TrimStart('0');
-                if(digits.Length==0)digits="0";
-                var suffix=match.Groups[2].Length>0;
+                var digits=rank[1..].TrimEnd('+');
+                var suffix=rank.EndsWith('+');
                 if(digits.Length<highest.Length||digits.Length==highest.Length&&
                     (string.CompareOrdinal(digits,highest)<0||digits==highest&&(!suffix||plus)))continue;
                 var band=Keys[digits.Length>1?6:Band(digits[0]-'0')];
                 var id=profile.Pick("R"+digits+(suffix?"+":""));
                 if(id.Length==0)id=profile.Pick("R"+digits);
                 if(id.Length==0)id=profile.Pick(band);
-                if(id.Length==0)continue;
+                if(id.Length==0||id=="default")continue;
                 best=id;highest=digits;plus=suffix;
             }
         }

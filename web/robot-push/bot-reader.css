@@ -46,6 +46,13 @@ html body.split-mode #basis-pane .bp-board > .bp-card[data-tone]:not([data-rank=
 #bot-rank-tones{width:min(462px,calc(100% - 20px));max-height:calc(100dvh - 24px);box-sizing:border-box;overscroll-behavior:contain}
 #bot-rank-tones .rank-tones-head{position:sticky;top:-16px;background:#fff;padding:8px 0;z-index:1}
 #bot-rank-tones .rank-tones-head h2{font-size:19px;color:#172a40}
+#bot-rank-tones .tone-sync{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:8px 10px;margin:4px 0 7px;background:#f1f6fb;border-radius:8px;color:#315475;font:500 13px/1.5 system-ui,sans-serif}
+#bot-rank-tones .tone-sync span{flex:1 1 185px;overflow-wrap:anywhere}
+#bot-rank-tones .tone-sync[data-mode=on]{color:#096450;background:#e9f7f1}
+#bot-rank-tones .tone-sync[data-mode=retry]{color:#8a460d;background:#fff4de}
+#bot-rank-tones .tone-sync button{flex:1 0 auto;min-height:38px;padding:6px 10px;background:#0b62b9;border-color:#0b62b9;color:#fff;font-size:14px;font-weight:600}
+#bot-rank-tones [inert]{opacity:.6}
+@media(pointer:coarse){#bot-rank-tones .tone-sync button{min-height:44px}}
 #bot-rank-tones p{font-size:13px;margin:5px 0 10px}
 #bot-rank-tones [hidden]{display:none!important}
 #bot-rank-tones .tone-volume{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600}

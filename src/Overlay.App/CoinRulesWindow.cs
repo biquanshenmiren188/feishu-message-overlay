@@ -66,7 +66,16 @@ internal sealed class CoinRulesWindow : Window
     {
         var data=await Request(new{op="state"});
         _=CoinRuleModel.Read(data,"CONNECTION_CHECK");
-        System.IO.File.WriteAllText(output,JsonSerializer.Serialize(new{connected=true,revision=data.GetProperty("desktop").GetProperty("revision").GetInt32(),phoneRulesAvailable=true,readOnly=true}));
+        var binding=new DesktopPushBinding(System.IO.Path.Combine(LocalStorage.DirectoryPath,"desktop-push-code.dpapi"));
+        if(binding.Code is not {Length:8} code)throw new InvalidOperationException();
+        using var response=await PublicWebPublisher.SendControlAsync("/radar/api/robot-push/control",
+            new{action="state",desktopRules=1,pushCode=code,pinHistory=1});
+        var root=response.RootElement;
+        _=DesktopPushBinding.ValidateState(root,code);
+        var tones=root.TryGetProperty("botTones",out var sound)?BotToneState.Parse(sound):null;
+        System.IO.File.WriteAllText(output,JsonSerializer.Serialize(new{connected=true,
+            revision=data.GetProperty("desktop").GetProperty("revision").GetInt32(),phoneRulesAvailable=true,
+            botTonesAvailable=tones!=null,botToneConfirmed=tones?.Revision>0,readOnly=true}));
     }
     private void Fill(JsonElement data)
     {

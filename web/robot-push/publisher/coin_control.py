@@ -7,6 +7,12 @@ def valid_control(control):
     if not isinstance(control,dict) or set(control) not in ({'action','request'}, {'action','request','pushCode'}) or control['action']!='coin-rules' or not isinstance(control['request'],dict):return False
     if 'pushCode' in control and (not isinstance(control['pushCode'],str) or not re.fullmatch('[0-9]{8}',control['pushCode'])):return False
     data=control['request']
+    if data.get('op')=='bot-tones':
+        # The legacy owner/manager route never grants access to a personal plan.
+        value=data.get('request')
+        return ('pushCode' in control and set(data)=={'op','request'} and isinstance(value,dict)
+                and set(value)=={'revision','tones'}
+                and type(value['revision']) is int and value['revision']>0 and isinstance(value['tones'],dict))
     return set(data)=={'op'} and data['op']=='state' or set(data)=={'op','request'} and data['op'] in ('block','edit') and isinstance(data['request'],dict)
 
 def coin_control(control, client=None):

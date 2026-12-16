@@ -2,6 +2,7 @@
 import re
 import threading
 from desktop_rules import DesktopRules
+import bot_tones
 
 
 def unrestricted():
@@ -38,7 +39,8 @@ class DesktopProfiles:
         if data['pushCode'] == '':result=unrestricted()
         else:
             account=self.account(data);policy=self.policy(account)
-            result=dict(pushBinding=dict(protocol=1,bound=True,canManage=True),desktopRules=policy.evaluate())
+            result=dict(pushBinding=dict(protocol=1,bound=True,canManage=True),desktopRules=policy.evaluate(),
+                        botTones=bot_tones.read(account))
         if data.get('pinHistory')==1:
             from pinned_history import visible_history
             history=visible_history(policy,source=data['history'])
@@ -51,4 +53,7 @@ class DesktopProfiles:
         if set(data) != {'pushCode', 'client', 'request'} or not isinstance(data['request'], dict):
             raise ValueError('桌面绑定请求无效')
         account = self.account(data)
+        request = data['request']
+        if set(request) == {'op', 'request'} and request['op'] == 'bot-tones':
+            return bot_tones.change(account, request['request'])
         return dispatch(self.policy(account), account, data['request'])

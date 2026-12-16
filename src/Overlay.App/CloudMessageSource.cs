@@ -9,7 +9,8 @@ namespace Overlay.App;
 internal enum CloudPhase { Waiting, Live, Holding, Expired }
 internal sealed record CloudFrame(DesktopRuleDecisions Rules, IReadOnlyDictionary<string,string> Groups,
     string PinnedGroupId, IncomingMessage? Pinned, IReadOnlyList<IncomingMessage> PinnedHistory,
-    string PinHistorySignature, JsonElement? Opportunities, DateTimeOffset CheckedAt, long Stamp, long Epoch, long SourceRevision);
+    string PinHistorySignature, JsonElement? Opportunities, DateTimeOffset CheckedAt, long Stamp, long Epoch, long SourceRevision,
+    BotToneState? BotTones=null);
 
 internal sealed class CloudMessageSource : IMessageSource
 {
@@ -120,6 +121,7 @@ internal sealed class CloudMessageSource : IMessageSource
                 using var result=await request(payload,stop.Token);
                 var root=result.RootElement;if(!root.GetProperty("cloudMode").GetBoolean())throw new JsonException();
                 var nextRules=DesktopPushBinding.ValidateState(root,pushCode);
+                var tones=pushCode.Length==8&&root.TryGetProperty("botTones",out var settings)?BotToneState.Parse(settings):null;
                 var conditional=root.TryGetProperty("protocol",out var protocol)&&protocol.ValueKind==JsonValueKind.Number&&protocol.GetInt32()==1;
                 Dictionary<string,string>? nextKnown=null;
                 if(conditional)
@@ -169,7 +171,7 @@ internal sealed class CloudMessageSource : IMessageSource
                     // A failed rule poll tells us nothing about that source.
                     if(connected&&!sourceConnected)sourceRevision++;
                     sourceConnected=connected;
-                    verified=new(Rules,Groups,PinnedGroupId,Pinned,PinnedHistory,PinHistorySignature,Opportunities,clock.GetUtcNow(),clock.GetTimestamp(),epoch,sourceRevision);
+                    verified=new(Rules,Groups,PinnedGroupId,Pinned,PinnedHistory,PinHistorySignature,Opportunities,clock.GetUtcNow(),clock.GetTimestamp(),epoch,sourceRevision,tones);
                     State=connected?LinkState.Connected:LinkState.Reconnecting;
                 }
                 // Retain only validated components, without re-serializing unchanged data.
