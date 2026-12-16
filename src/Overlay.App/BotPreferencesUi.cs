@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Controls;
 using Overlay.Core;
 
 namespace Overlay.App;
@@ -51,13 +52,76 @@ public partial class MainWindow
         sharedTones?.Tones!=null?"尾号 "+activeBotCode[^4..]+" · 同步分级铃声和音量":
         "仅本机生效 · 请先在网页「铃声设置」确认沿用";
     private void UpdateEmptyHint()=>EmptyHint.Text=localFilters.Active?"本区暂无符合筛选的消息":spotZone?"暂无 SS 现货消息":"暂无新消息";
+    private bool paintingQuickRanks;
+
+    // Work with the actual message pane width. Card columns may make the
+    // overall window very wide while leaving only 300 DIPs for the controls.
+    private void BotTopBarSizeChanged(object sender,SizeChangedEventArgs e)
+    {
+        if(!e.WidthChanged)return;
+        var compact=e.NewSize.Width<333;
+        ReadingTools.Margin=new Thickness(compact?2:5,0,0,0);
+        DwellButton.Width=compact?30:34;
+        HomeButton.Width=compact?20:24;
+        QuickRanks.Margin=new Thickness(0,2,compact?4:8,2);
+        StatePanel.Margin=new Thickness(0,0,compact?3:5,0);
+        foreach(var icon in TopActions.Children.OfType<Control>())icon.Width=compact?24:28;
+
+        // Leave room for the expiry warning even with a custom two-digit rank.
+        RegularZone.Padding=SpotZone.Padding=new Thickness(compact?3:9,2,compact?3:9,2);
+        BotFiltersButton.Padding=BotSoundButton.Padding=new Thickness(compact?2:5,1,compact?2:5,1);
+    }
+
+    private void SnapshotSpaceChanged(object sender,SizeChangedEventArgs e)=>PaintSnapshotLabel();
+    private void PaintSnapshotLabel()
+    {
+        if(SnapshotLabel.Visibility!=Visibility.Visible||shownCloud is null)return;
+        var stamp=shownCloud.CheckedAt.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss");
+        SnapshotLabel.ToolTip=$"已过期 · {stamp} UTC+8";
+        SnapshotLabel.Text=SnapshotLabel.ActualWidth>=94?$"已过期 · {stamp}":"已过期";
+    }
+
+    private void ReflectQuickRanks()
+    {
+        paintingQuickRanks=true;
+        try
+        {
+            QuickAny.IsChecked=localFilters.MinRank is null;
+            QuickR1.IsChecked=localFilters.MinRank==1;
+            QuickR2.IsChecked=localFilters.MinRank==2;
+            QuickR3.IsChecked=localFilters.MinRank==3;
+        }
+        finally{paintingQuickRanks=false;}
+    }
+
+    private void QuickRankChecked(object sender,RoutedEventArgs e)
+    {
+        if(paintingQuickRanks)return;
+        // Never drop symbols, strategies, venues or hidden-item rules when
+        // returning to "不限". It clears only the minimum rank.
+        long? minimum=sender==QuickAny?null:sender==QuickR1?1:sender==QuickR2?2:3;
+        if(localFilters.MinRank==minimum)return;
+        if(changingPushBinding){ReflectQuickRanks();return;}
+        CommitBotFilters(localFilters with{MinRank=minimum});
+    }
+
+    private void CommitBotFilters(BotDisplayFilters filters)
+    {
+        if(ApplyBotFilters(filters))return;
+        ReflectQuickRanks();
+        MessageBox.Show(this,"本机设置无法保存，原筛选已保留。","筛选推送",MessageBoxButton.OK,MessageBoxImage.Warning);
+    }
+
     private void UpdateBotButtons()
     {
-        var selected=localFilters.Active;
-        BotFiltersButton.Content=!selected?"筛选":localFilters.MinRank is >=0 and <100?"筛选 R"+localFilters.MinRank+"+":"已筛选";
+        ReflectQuickRanks();
+        var custom=localFilters.MinRank is not (null or 1 or 2 or 3);
+        var extras=(localFilters with{MinRank=null}).Active;
+        var selected=extras||custom;
+        BotFiltersButton.Content=custom&&localFilters.MinRank<100?"筛选 R"+localFilters.MinRank+"+":selected?"已筛选":"筛选";
         BotFiltersButton.Foreground=selected?Brushes.RoyalBlue:Brushes.DarkSlateGray;
         BotFiltersButton.BorderBrush=selected?Brushes.CornflowerBlue:Brushes.LightSteelBlue;
-        BotFiltersButton.ToolTip="筛选推送 · 仅本机生效"+(selected?"\n"+string.Join(" · ",new[]{
+        BotFiltersButton.ToolTip="筛选推送 · 仅本机生效"+(localFilters.Active?"\n"+string.Join(" · ",new[]{
             localFilters.MinRank is {} rank?"R"+rank+"+":"",localFilters.Symbol,
             string.Join("/",localFilters.Strategies),
             localFilters.BuyExchanges.Length>0?"买 "+string.Join("/",localFilters.BuyExchanges):"",
@@ -73,7 +137,7 @@ public partial class MainWindow
         var code=activeBotCode;
         var dialog=new BotFilterWindow(localFilters){Owner=this,Topmost=Topmost};
         if(dialog.ShowDialog()!=true||activeBotCode!=code||localFilters.Same(dialog.Result))return;
-        if(!ApplyBotFilters(dialog.Result))MessageBox.Show(this,"本机设置无法保存，原筛选已保留。","筛选推送",MessageBoxButton.OK,MessageBoxImage.Warning);
+        CommitBotFilters(dialog.Result);
     }
     private bool ApplyBotFilters(BotDisplayFilters filters)
     {

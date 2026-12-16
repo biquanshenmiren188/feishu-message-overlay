@@ -1,6 +1,6 @@
 **默认手动更新。** 旧版用户先右键托盘图标 → 检查更新 → 下载并安装更新（重启小窗）。从 `v2026.12.16.1` 起，可主动勾选「自动升级（下次启动时安装）」。开启后后台下载并校验，使用中不会强制重启。取消勾选会撤销待安装更新。详见[更新与回退说明](AUTO-UPDATE.md)。
 
-> **[Windows 正式版 v2026.12.16.2](https://github.com/biquanshenmiren188/feishu-message-overlay/releases/tag/v2026.12.16.2)**。小窗直接提供「筛选」和「提醒」。首次在 [BOT 网页](https://leida.shenmiren.work/radar/robot-push/) 打开「铃声设置」，核对推送码尾号，点击「沿用当前铃声并同步」。此后同码同步分级铃声和音量，筛选、喇叭开关和导入文件在每台设备上独立设置。详见[筛选和铃声说明](docs/BOT-TONE-SYNC-20261216.md)。
+> **[Windows 正式版 v2026.12.16.3](https://github.com/biquanshenmiren188/feishu-message-overlay/releases/tag/v2026.12.16.3)**。小窗顶栏可直接选「不限 / R1+ / R2+ / R3+」，只切换最低等级。币种、策略和买卖交易所在「筛选」中设置。首次在 [BOT 网页](https://leida.shenmiren.work/radar/robot-push/) 打开「铃声设置」，核对推送码尾号，点击「沿用当前铃声并同步」。此后同码同步分级铃声和音量，筛选、喇叭开关和导入文件在每台设备上独立设置。详见[筛选和铃声说明](docs/BOT-TONE-SYNC-20261216.md)。
 >
 > 云端持续接收飞书消息，小窗通过本机签名访问已绑定的方案。安装、授权、排错和恢复步骤见[配置说明](CLOUD-SETUP.md)。下面旧日期内容及部署笔记保留为历史记录。
 

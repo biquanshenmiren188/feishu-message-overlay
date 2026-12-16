@@ -173,7 +173,7 @@ public partial class MainWindow : Window
                 var expired=cloudPhase==CloudPhase.Expired;
                 var stamp=shownCloud?.CheckedAt.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss");
                 SnapshotLabel.Visibility=expired?Visibility.Visible:Visibility.Collapsed;
-                if(expired)SnapshotLabel.Text=$"已过期 · {stamp}";
+                if(expired)PaintSnapshotLabel();
                 var held=cloudPhase is CloudPhase.Holding or CloudPhase.Expired;
                 opportunityBoard.Hold(held?shownCloud?.CheckedAt:null,expired);
                 if(held)
