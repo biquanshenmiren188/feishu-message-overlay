@@ -3,8 +3,10 @@
 @media(max-width:719px){
   html body.split-mode #basis-pane .bp-tools h1 .bp-count {
     box-sizing:border-box!important;
-    flex:0 0 69px!important;
-    min-inline-size:69px!important;
+    /* Three digits and “ ACTIVE” plus horizontal padding in both shells. */
+    flex:0 0 76px!important;
+    min-inline-size:max(76px,calc(10ch + 14px))!important;
+    white-space:nowrap!important;
     font-variant-numeric:tabular-nums!important;
     text-align:center!important;
   }
