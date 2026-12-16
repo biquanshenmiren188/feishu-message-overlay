@@ -7,7 +7,7 @@ let browserEngine;
 try { browserEngine = createRequire(import.meta.url)('playwright').chromium; }
 catch (error) { if (process.env.RADAR_BROWSER_TESTS === '1') throw error; }
 
-test('saves pending edits against the original identity through switches, slow responses and offline reload', {
+test('filters stay on this device across code switches and offline reload; no writes to the code', {
   skip: !browserEngine && 'Playwright unavailable', timeout: 20000
 }, async t => {
   const browser = await browserEngine.launch();
@@ -16,21 +16,15 @@ test('saves pending edits against the original identity through switches, slow r
   const source = await readFile(new URL('./bot-filters.js', import.meta.url), 'utf8');
   const base = {symbol: '', minRank: null, strategies: [], buyExchanges: [], sellExchanges: []};
   const stored = {one: {...base}, two: {...base}};
-  let hold, release, holdRead, releaseRead, offline = false;
-  await page.route('https://bot.example/**', async route => {
+  const calls=[]; let holdRead, releaseRead, offline = false;
+  const fixture = async route => {
     const {pathname} = new URL(route.request().url());
     if (pathname === '/bot-filters.js')
       return route.fulfill({contentType: 'text/javascript', body: source});
     if (pathname.endsWith('/api/bot-filters')) {
       const auth = route.request().headers().authorization.split(' ')[1];
-      if (route.request().method() === 'POST') {
-        if (offline) return route.fulfill({status: 503, body: '{}'});
-        if (hold === auth) {
-          hold = null;
-          await new Promise(resolve => { release = resolve; });
-        }
-        Object.assign(stored[auth], route.request().postDataJSON().changes);
-      }
+      calls.push([route.request().method(),auth]);
+      if (offline) return route.fulfill({status:503,body:'{}'});
       const snapshot = structuredClone(stored[auth]);
       if (holdRead === auth && route.request().method() === 'GET') {
         holdRead = null;
@@ -44,16 +38,12 @@ test('saves pending edits against the original identity through switches, slow r
       window.getFilters=getBotFilters; window.filtersReady=botFiltersReady;
       mountBotFilters(document.querySelector('.feed-pane-title'));
     </script>`});
-  });
+  };
+  await page.route("https://bot.example/**",fixture);
   const swap = async auth => page.evaluate(value => {
     localStorage.setItem('radar-settings-token',value);
     document.dispatchEvent(new Event('radar-profile-changing'));
   }, auth);
-  const waitStored = async (field, value) => {
-    const until = Date.now() + 3000;
-    while (stored.one[field] !== value && Date.now() < until) await new Promise(done => setTimeout(done, 20));
-    assert.equal(stored.one[field], value);
-  };
   await page.goto('https://bot.example/');
   await page.waitForFunction(() => window.filtersReady?.());
   const quick = page.getByRole('group', {name:'机器人推送筛选'}), more = quick.getByRole('button',{name:/^更多筛选/});
@@ -66,7 +56,7 @@ test('saves pending edits against the original identity through switches, slow r
   await quick.getByRole('button',{name:'R2+',exact:true}).click();
   await selected('R2+').waitFor();
   assert.match(await summary.textContent(),/只看 R2 及以上。.*本区消息、卡片和列表.*符合条件的新消息才响/);
-  await waitStored('minRank',2);
+  assert.equal(await page.evaluate(()=>window.getFilters().minRank),2);
   assert.equal(await more.getAttribute('aria-expanded'),'false');
   await more.click();
   const panel = page.getByRole('region',{name:'更多筛选条件'});
@@ -78,58 +68,49 @@ test('saves pending edits against the original identity through switches, slow r
   assert.equal(await more.getAttribute('aria-expanded'),'false');
   await selected('R12+').click();
   assert.equal(await panel.getByLabel('最低 R 等级').evaluate(el => el === document.activeElement),true);
-  // Switch inside the debounce window. The first code owns the pending write.
+  // Storage is immediate. Neither account receives local edits.
   await page.getByLabel('币种', {exact:true}).fill('BTC');
   await swap('two');
   await page.waitForFunction(() => window.filtersReady() && !window.getFilters().symbol);
   await selected('不限').waitFor();
-  await waitStored('symbol', 'BTC');
+  assert.deepEqual(stored.one, base);
   assert.deepEqual(stored.two, base);
   await swap('one');
   await page.waitForFunction(() => window.filtersReady() && window.getFilters().symbol === 'BTC');
-  // Another edit arrives during an earlier POST. Its result and tail write
-  // must never replace the second profile's view or settings.
-  hold = 'one';
-  await page.getByLabel('币种', {exact:true}).fill('ETH');
-  const deadline = Date.now() + 3000;
-  while (!release && Date.now() < deadline) await new Promise(done => setTimeout(done, 20));
-  assert.ok(release, 'first profile POST started');
-  await page.getByLabel('最低 R 等级').fill('3');
-  await swap('two');
-  await page.waitForFunction(() => window.filtersReady() && !window.getFilters().symbol);
-  release();
-  await waitStored('minRank', 3);
-  assert.deepEqual(stored.two, base);
-  assert.deepEqual(await page.evaluate(() => window.getFilters()), base);
-  await swap('one');
-  await page.waitForFunction(() => window.filtersReady() && window.getFilters().symbol === 'ETH');
-  offline = true;
+  await selected('R12+').waitFor();
   await page.getByLabel('币种', {exact:true}).fill('ZETA');
-  await page.getByText('修改尚未同步，将自动重试').waitFor();
+  await panel.getByLabel('策略 FF',{exact:true}).check();
+  await panel.getByLabel('买入交易所 GATE',{exact:true}).check();
+  await panel.getByLabel('卖出交易所 BYBIT',{exact:true}).check();
+  offline=true;
   await page.reload();
-  await page.waitForFunction(() => window.filtersReady() && window.getFilters().symbol === 'ZETA');
-  offline = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await waitStored('symbol', 'ZETA');
+  await selected('R12+').waitFor();
   await quick.getByRole('button',{name:'不限',exact:true}).click();
-  await waitStored('minRank', null);
-  assert.match(await summary.textContent(),/^等级不限。/);
-  assert.equal(stored.one.symbol, 'ZETA', 'unlimited clears only the rank');
-  assert.match(await more.textContent(),/1$/);
-  await more.click();
-  await panel.getByRole('button',{name:'重置筛选'}).click();
-  await waitStored('symbol','');
-  assert.deepEqual(stored.one, base);
-  assert.deepEqual(stored.two, base);
-
-  // Another tab saves R3 after this tab's GET captured the previous value.
-  holdRead = 'one';
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const readDeadline = Date.now() + 3000;
-  while (!releaseRead && Date.now() < readDeadline) await new Promise(done => setTimeout(done, 20));
+  assert.deepEqual(await page.evaluate(()=>window.getFilters()), {...base,symbol:'ZETA',strategies:['FF'],buyExchanges:['GATE'],sellExchanges:['BYBIT']});
+  assert.match(await more.textContent(),/4$/);
+  assert.deepEqual(calls,[['GET','one'],['GET','two']]);
+  offline=false;
+  const other=await browser.newPage();
+  await other.route('https://bot.example/**',fixture);
+  stored.one.minRank=3;
+  await other.goto('https://bot.example/');
+  await other.waitForFunction(()=>window.filtersReady?.() && window.getFilters().minRank===3);
+  assert.equal(await other.evaluate(()=>window.getFilters().symbol),'');
+  assert.equal(await page.evaluate(()=>window.getFilters().symbol),'ZETA');
+  // A slow legacy read for a new account cannot replace the active device profile.
+  stored.three={...base,symbol:'OLD'};
+  holdRead='three';
+  await swap('three');
+  const end=Date.now()+3000;
+  while (!releaseRead && Date.now()<end) await new Promise(done=>setTimeout(done,20));
   assert.ok(releaseRead);
-  stored.one.minRank = 3;
-  await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage',{key:'radar-bot-filters-revision'})));
-  releaseRead();
-  await selected('R3+').waitFor({timeout:3000});
+  await swap('one');releaseRead();
+  await page.waitForFunction(()=>window.filtersReady()&&window.getFilters().symbol==='ZETA');
+  await more.click();
+  await panel.getByText(/仅保存在本机/).waitFor();
+  await panel.getByRole('button',{name:'重置筛选'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.getFilters()),base);
+  assert.equal(stored.one.minRank,3);
+  assert.ok(calls.every(([method])=>method==='GET'));
+  assert.ok(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('radar-bot-')).every(k=>!/(one|two|three)$/.test(k))));
 });

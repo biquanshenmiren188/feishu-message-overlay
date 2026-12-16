@@ -78,6 +78,7 @@ function synthetic({autoplay,auth,count,cold}){
     const api=new URL(typeof input==='string'?input:input.url,location.href).pathname.split('/').at(-1);
     if(bad[api])return json({},bad[api]);
     if(api==='bot-filters')return json({filters:{symbol:'',minRank:null,strategies:[],buyExchanges:[],sellExchanges:[]}});
+    if(api==='bot-tones')return json({protocol:1,revision:0,tones:null,codeSuffix:'1234'});
     if(api==='message-decisions'){
       const decisions={};
       await Promise.all(rows.concat(window.livePin?[window.livePin]:[]).map(async m=>{

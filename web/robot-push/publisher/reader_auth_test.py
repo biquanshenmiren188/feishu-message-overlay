@@ -50,6 +50,12 @@ def run():
             check('reader coin management denied by default',request(1,management),403)
             marker=root/('desktop-coin-manager-'+ids[1]+'.enabled');marker.write_text('coin rules only')
             check('explicit manager can load coin rules',request(1,management))
+            prefs={'action':'coin-rules','request':{'op':'bot-tones','request':{'revision':1,'tones':{'picks':{'R1':'desk'},'volume':30}}}}
+            check('manager cannot access unscoped BOT tones',request(1,prefs),403)
+            check('bound desktop BOT tone change requires code validation',request(1,dict(prefs,pushCode='12345678')))
+            check('empty binding cannot save personal preferences',request(1,dict(prefs,pushCode='')),403)
+            prefs['request']['request']['filters']={'minRank':0}
+            check('BOT tones cannot write filters',request(1,dict(prefs,pushCode='12345678')),403)
             check('explicit manager can submit coin edits',request(1,{'action':'coin-rules','request':{'op':'edit','request':{}}}))
             check('manager cannot broaden operation',request(1,{'action':'coin-rules','request':{'op':'configure','request':{}}}),403)
             check('manager still cannot pin',request(1,{'action':'pin','pinnedGroupId':''}),403)

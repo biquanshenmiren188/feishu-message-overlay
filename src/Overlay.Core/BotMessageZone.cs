@@ -14,12 +14,11 @@ public static class BotMessageZone
         TimeSpan.FromMilliseconds(100));
     private static readonly Regex ModeField = Pattern("^(" + Modes + @")(?=$|\s)");
     private static readonly Regex RankFirst = Pattern(@"^R\d+(?:\+|\s|$)");
-    private static readonly Regex Cluster = Pattern(@"^(?:🚨\s*)*强信号(?:聚集)?\s*[|·]");
-    private static readonly Regex PinRoute = Pattern(@"^R\d+\+?" + SpotSpread + @"\s*[|·]\s*(" + Modes + @")\s*[|·]");
-    private static readonly Regex NumberedRoute = Pattern(@"^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]");
-    private static readonly Regex Notice = Pattern(@"^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])");
-    private static readonly Regex Count = Pattern(@"\d+\s*组");
-    private static readonly Regex PinLegs = Pattern(@"[|·]\s*买\s+(\S+)(?:\s+(?:现货|永续|合约))?\s*→\s*卖\s+(\S+)");
+    internal static readonly Regex Cluster = Pattern(@"^(?:🚨\s*)*强信号(?:聚集)?\s*[|·]");
+    internal static readonly Regex PinRoute = Pattern(@"^R\d+\+?" + SpotSpread + @"\s*[|·]\s*(" + Modes + @")\s*[|·]");
+    internal static readonly Regex NumberedRoute = Pattern(@"^\d+[.、)]\s*\[P\d+\+?\]\s*\[([^\]]+)\]");
+    internal static readonly Regex Notice = Pattern(@"^(?:⚠\uFE0F?|(?:警告|警示|注意|风险提示|提醒)\s*[:：])");
+    internal static readonly Regex Count = Pattern(@"\d+\s*组");
     private static readonly Regex Active = Pattern(@"\bACTIVE\s+((?:\d+\s*[dhms]\s*)+)$");
     private static readonly Regex DurationUnit = Pattern(@"(\d+)\s*([dhms])");
 
@@ -44,19 +43,25 @@ public static class BotMessageZone
     public sealed class SoundTracker
     {
         private sealed record Route(bool Spot, string Rank, Age? Age);
-        private sealed record Seen(string Id, DateTimeOffset Time, Dictionary<(string,string,string), Route> Routes, HashSet<bool> Zones);
+        private sealed record Seen(string Id, DateTimeOffset Time, Dictionary<(string,string,string), Route> Routes, HashSet<(string,string,string)> Changed);
         private readonly Dictionary<(string,string), Seen> coins = [];
 
-        public bool Observe(IncomingMessage message, bool ssZone)
+        public bool Observe(IncomingMessage message, bool ssZone, BotDisplayFilters? filters = null)
         {
             var title = Clean(message.Card?.Title ?? "");
             var body = message.Card?.Body ?? message.Text;
             if (title.Length == 0 || title == "机器人消息")
                 title = Clean(body.Split('\n', 2)[0]);
-            if (!Cluster.IsMatch(title)) return Project(message, ssZone) is not null;
+            if (!Cluster.IsMatch(title)) return Project(message, ssZone, filters) is not null;
             var key = (message.SourceId, title.Split(['|','·'], StringSplitOptions.TrimEntries)[1]);
             coins.TryGetValue(key, out var previous);
-            if (previous?.Id == message.Id) return previous.Zones.Contains(ssZone);
+            bool Audible(Seen observation) => observation.Changed.Any(route =>
+            {
+                var row = observation.Routes[route];
+                return row.Spot == ssZone && (filters is null ||
+                    filters.MatchesRoute(key.Item2,route.Item1,row.Rank,route.Item2,route.Item3));
+            });
+            if (previous?.Id == message.Id) return Audible(previous);
             if (previous is not null && message.SentAt < previous.Time) return false;
             var lines = body.ReplaceLineEndings("\n").Split('\n').Select(Clean).Where(line=>line.Length>0).ToArray();
             var routes = new Dictionary<(string,string,string), Route>();
@@ -68,34 +73,35 @@ public static class BotMessageZone
                 var mode = signal.Groups[1].Value.ToUpperInvariant() switch
                 { "现现"=>"SS", "期期"=>"FF", "现期"=>"SF", "期现"=>"FS", var canonical=>canonical };
                 modes.Add(IsSpot(mode));
-                var legs = PinLegs.Match(lines[i]);
+                var legs = BotDisplayFilters.PinDirection(lines[i][signal.Length..].Trim());
                 if (!legs.Success) continue;
                 var rank = Regex.Match(signal.Value, @"^R\d+\+?", RegexOptions.IgnoreCase).Value.ToUpperInvariant();
-                routes[(mode, legs.Groups[1].Value.ToUpperInvariant(), legs.Groups[2].Value.ToUpperInvariant())] =
+                routes[(mode, BotDisplayFilters.Venue(legs.Groups[1].Value), BotDisplayFilters.Venue(legs.Groups[2].Value))] =
                     new(IsSpot(mode), rank, ActiveAge(i + 1 < lines.Length ? lines[i+1] : null));
             }
             if (key.Item2.Length == 0 || routes.Count == 0) return false;
             var mixed = modes.Count > 1;
-            var zones = new HashSet<bool>();
+            var changed = new HashSet<(string,string,string)>();
             foreach (var (route, row) in routes)
             {
                 if (previous is null)
                 {
-                    if (!mixed || row.Age is {Seconds: <= 5}) zones.Add(row.Spot);
+                    if (!mixed || row.Age is {Seconds: <= 5}) changed.Add(route);
                     continue;
                 }
                 if (!previous.Routes.TryGetValue(route, out var old) || old.Rank != row.Rank ||
                     old.Age is { } before && row.Age is { } after &&
                     after.Seconds + after.Precision + 5 < before.Seconds + (message.SentAt - previous.Time).TotalSeconds)
-                    zones.Add(row.Spot);
+                    changed.Add(route);
             }
-            coins[key] = new(message.Id, message.SentAt, routes, zones);
+            var current = new Seen(message.Id, message.SentAt, routes, changed);
+            coins[key] = current;
             if (coins.Count > 200) coins.Remove(coins.MinBy(pair=>pair.Value.Time).Key);
-            return zones.Contains(ssZone);
+            return Audible(current);
         }
     }
 
-    private static string Clean(string text)
+    internal static string Clean(string text)
     {
         try { text = text.Normalize(NormalizationForm.FormKC); }
         catch (ArgumentException)
@@ -132,6 +138,12 @@ public static class BotMessageZone
             "FF" or "FS" or "SF" => !ssZone,
             _ => true
         };
+    }
+
+    public static IncomingMessage? Project(IncomingMessage? message, bool ssZone, BotDisplayFilters? filters)
+    {
+        var projected = Project(message, ssZone);
+        return filters is {Active:true} ? filters.Apply(projected) : projected;
     }
 
     public static IncomingMessage? Project(IncomingMessage? message, bool ssZone)

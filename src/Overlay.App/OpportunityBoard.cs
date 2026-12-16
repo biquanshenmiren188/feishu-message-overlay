@@ -105,6 +105,22 @@ internal sealed class OpportunityBoard : DockPanel
 {
     internal readonly OpportunityModel Model=new();
     internal DesktopRuleDecisions Rules=DesktopRuleDecisions.Empty;
+    private Overlay.Core.BotDisplayFilters filters=Overlay.Core.BotDisplayFilters.None;
+    internal void SetFilters(Overlay.Core.BotDisplayFilters value)
+    {
+        if(filters.Same(value))return;
+        filters=value;
+        lastRender=lastStates=null;
+        Render(DateTimeOffset.UtcNow,true);
+    }
+    private bool MatchesFilters(JsonElement data)
+    {
+        if(!filters.Active)return true;
+        var legs=OpportunityModel.Array(OpportunityModel.Get(data,"details"),"legs",2);
+        string ExchangeAt(int i)=>legs.Length>i?OpportunityModel.Text(legs[i],"exchange"):"";
+        return filters.MatchesCard(OpportunityModel.Text(data,"asset"),OpportunityModel.Text(data,"strategy"),
+            OpportunityModel.Number(OpportunityModel.Get(data,"v2Residual"),"level"),ExchangeAt(0),ExchangeAt(1));
+    }
     internal Func<object,Task<JsonElement>>? ManageRules;
     private DateTimeOffset? heldAt;
     private bool expired;
@@ -235,7 +251,7 @@ internal sealed class OpportunityBoard : DockPanel
     private void Render(DateTimeOffset now,bool visible,bool resetScroll=false)
     {
         if(heldAt is {} frozen)now=frozen;else Model.Prune(now);
-        var zone=Model.Cards.Values.Where(c=>string.Equals(OpportunityModel.Text(c.Data,"strategy").Trim(),"SS",StringComparison.OrdinalIgnoreCase)==IsSSZone).ToArray();
+        var zone=Model.Cards.Values.Where(c=>string.Equals(OpportunityModel.Text(c.Data,"strategy").Trim(),"SS",StringComparison.OrdinalIgnoreCase)==IsSSZone&&MatchesFilters(c.Data)).ToArray();
         bool Allowed(OpportunityModel.Entry c)=>Rules.ShowCard(OpportunityModel.Text(c.Data,"pair") is {Length:>0} pair?pair:OpportunityModel.Text(c.Data,"id"));
         ActiveCount=heldAt.HasValue?0:zone.Count(c=>Allowed(c)&&Model.State(c,now)=="ACTIVE");
         var canReview=Rules!=DesktopRuleDecisions.Blocked&&Rules!=DesktopRuleDecisions.Empty;
@@ -250,7 +266,7 @@ internal sealed class OpportunityBoard : DockPanel
             !Rules.CardsEnabled?"行情卡片接收已关闭":
             BlockedCount>0?"本区卡片均已屏蔽":
             !Model.Connected?"正在连接卡片数据源":
-            IsSSZone?"SS 专区暂无机会":"常规区暂无机会";
+            filters.Active?"本区暂无符合筛选的卡片":IsSSZone?"SS 专区暂无机会":"常规区暂无机会";
         states+=$"|{IsSSZone}|{IsListView}|{IsShowingBlocked}|{ManageRules is not null}|"+(ordered.Length==0?empty:"");
         var signature=string.Join(',',ordered.Select(c=>c.ContentVersion))+states;
         UpdateToolbar();

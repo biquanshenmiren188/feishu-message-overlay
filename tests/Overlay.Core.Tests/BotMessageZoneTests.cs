@@ -8,6 +8,7 @@ internal static class BotMessageZoneTests
 
     public static void Run(Action<bool,string> check)
     {
+        FilterChecks(check);
         var spot = Message("正文", new("**FET｜ｓｓ R1｜盘口差 +1.28%｜BG→OKX**", "买 BG 现货 → 卖 OKX 现货", []));
         check(ReferenceEquals(BotMessageZone.Project(spot, true), spot) && BotMessageZone.Project(spot, false) is null,
             "普通 SS 卡只进现现专区，保留原始记录");
@@ -78,5 +79,41 @@ internal static class BotMessageZoneTests
             CompactMessage.From(dexSS.Title, dexSS.Body) is { Title: "FET｜SS｜BY→GT｜P1", Spread: "盘口差 +1.20%" } &&
             CompactMessage.From(dexFS.Title, dexFS.Body) is { Title: "ACE｜FS｜AS→BG｜P2", Spread: "盘口差 +0.70%" },
             "混合 DEX 纯文本批次按条目拆分，摘要使用本条目的买卖、借卖和盘口差");
+    }
+    private static void FilterChecks(Action<bool,string> check)
+    {
+        var f=new BotDisplayFilters{Symbol="eth，测试、R1",MinRank=3,Strategies=["FF"],BuyExchanges=["GATE"],SellExchanges=["BYBIT"]}.Validate();
+        var regular=Message("普通",new("R8 +5.1%｜测试｜FF｜GT→BY", "警告：R40 BINANCE",[]));
+        check(BotMessageZone.Project(regular,false,f)==regular,"rank, Unicode symbol, short venue and strategy fields");
+        check(BotDisplayFilters.RankTags(regular).SequenceEqual(["R8"]),"warning rank does not decide playback");
+        check(BotDisplayFilters.RankTags(Message("R12｜FF R3+｜GT→BY")).SequenceEqual(["R3+"]),"asset rank is not a cue");
+        var compact=Message("",new("强信号｜ETH｜2组","R4 | FF | GT→BY | +3.2%\nR8 | FF | BN→BY | +5.8%\n警告：R17",[]));
+        check(new BotMessageZone.SoundTracker().Observe(compact,false,f)&&
+            BotDisplayFilters.RankTags(BotMessageZone.Project(compact,false,f)!).SequenceEqual(["R4"]),"compact pin sound and direction filter");
+        check(BotMessageZone.Project(regular,false,f with{Symbol="测"}) is null,"coin list uses whole names");
+        check(BotMessageZone.Project(regular,false,f with{MinRank=9}) is null,"a warning cannot override the real rank");
+        check(BotMessageZone.Project(regular,false,f with{Strategies=["SS"]}) is null,"mode restrictions intersect with zone");
+        check(BotMessageZone.Project(Message("R1｜FF R4+｜GT→BY"),false,f)!=null,"a coin named R1 is not a rank");
+        check(BotMessageZone.Project(Message("公告 R9"),false,f) is null,"unstructured notice cannot bypass a filter");
+        check(BotMessageZone.Project(regular,false,BotDisplayFilters.None)==regular,"reset keeps the original");
+        check(f.MatchesCard("symbol:network:ETH","ff",4,"gt","BY"),"card matches original fields");
+        check(!f.MatchesCard("ETH","FF",4,"BY","GT")&&!f.MatchesCard("ETH","FF",null,"GT","BY"),"directional card and missing rank");
+        var pin=Message("",new("强信号｜ETH｜3组",
+            "R2 | FF | 买 BN 永续 → 卖 BY 永续\nR4 | FF | 买 GT 永续 → 卖 BY 永续\nR8 | SS | 买 GT 现货 → 卖 BY 现货\n警告：测试",
+            [new("一","https://example.com/?combo=FF.ETH.BN.BY"),new("二","https://example.com/?combo=FF.ETH.GT.BY")]));
+        var match=BotMessageZone.Project(pin,false,f);
+        check(match?.Id==pin.Id&&match.Card is {Buttons.Count:1} selected&&selected.Title.EndsWith("1组")&&selected.Body.StartsWith("R4")&&selected.Body.Contains("警告")&&!selected.Body.Contains("R2")&&!selected.Body.Contains("R8")&&pin.Card!.Buttons.Count==2,
+            "intersect mixed pins, accurate count, original ID, matching links and common notice");
+        var tracker=new BotMessageZone.SoundTracker();
+        check(!tracker.Observe(pin,false,f),"first mixed snapshot without a fresh route is silent");
+        var changed=pin with{Id="changed",SentAt=pin.SentAt.AddSeconds(1),Card=pin.Card! with{Body=pin.Card.Body.Replace("R2","R9")}};
+        check(!tracker.Observe(changed,false,f),"another route changing cannot sound the retained visible result");
+        var visible=changed with{Id="visible",SentAt=changed.SentAt.AddSeconds(1),Card=changed.Card! with{Body=changed.Card.Body.Replace("R4","R5")}};
+        check(tracker.Observe(visible,false,f),"visible route rank change sounds");
+        var dex=Message("",new("DEX 套利｜2组","1. [P8][FF] ETH｜多 GT / 空 BY｜R5\n2. [P9][FF] ETH｜多 BN / 空 BY｜R9",[]));
+        check(BotMessageZone.Project(dex,false,f)?.Card?.Title=="DEX 套利｜1组","numbered opportunities use their own route and R field");
+        check(BotMessageZone.Project(dex,false,f with{MinRank=6}) is null,"DEX priority is not a rank");
+        var r0=new BotDisplayFilters{MinRank=0};
+        check(BotMessageZone.Project(Message("R0｜ETH｜FF"),false,r0)!=null&&BotMessageZone.Project(Message("ETH｜FF"),false,r0)==null,"R0 differs from no rank");
     }
 }

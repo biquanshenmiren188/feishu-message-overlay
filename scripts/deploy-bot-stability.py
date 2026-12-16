@@ -25,7 +25,8 @@ SERVICES = ("nginx", "robot-push", "radar-webpush-test", "basispulse", "radar-al
 ENTRIES = {"bot": "robot-push/index.html", "pwa": "push-test/index.html"}
 ASSET = re.compile(r"(?:(?:assets/nav-speed|performance-20261017)/bot-entry-runtime|"
                    r"robot-push/(?:feed-layout|mobile-scroll|policy-refresh|feed-policy|card-policy|"
-                   r"pin-history|bot-tone-studio|rank-tones|bot-audio|bot-reader))"
+                   r"pin-history|bot-tone-studio|bot-tone-sync|bot-filters|blocked-pushes|card-manager|"
+                   r"rank-tones|bot-audio|bot-reader))"
                    r"-stable-([a-f0-9]{16})\.(js|css)")
 
 
@@ -96,7 +97,14 @@ def check_services():
 
 
 def validate(stage, plan, old):
-    require(set(plan["entries"]) == set(ENTRIES) and len(plan["assets"]) == 12, "Incorrect scope")
+    tones = plan.get("kind") == "tones"
+    require(set(plan["entries"]) == set(ENTRIES) and len(plan["assets"]) == (13 if tones else 12), "Incorrect scope")
+    if tones:
+        expected = {"bot-filters", "bot-tone-sync", "bot-tone-studio", "rank-tones", "bot-audio", "bot-reader",
+                    "pin-history", "feed-policy", "card-policy", "card-manager", "blocked-pushes"}
+        require({Path(url).name.split("-stable-")[0] for url in plan["assets"] if url.startswith("/radar/robot-push/")} == expected,
+                "Unexpected sound release assets")
+        blocked, = (url for url in plan["assets"] if url.startswith("/radar/robot-push/blocked-pushes-stable-"))
     for url, sha in plan["dependencies"].items():
         require(digest(plain(old / relative(url))) == sha, "Dependency drift: " + url)
     for kind, path in ENTRIES.items():
@@ -107,10 +115,11 @@ def validate(stage, plan, old):
         runtime = plain(old / relative(item["oldRuntime"]))
         require(digest(previous) == item["before"] and digest(runtime) == item["oldRuntimeSha"],
                 f"Production changed: {kind}")
+        rendered = previous.read_bytes().replace(item["oldRuntime"].encode(), item["newRuntime"].encode())
+        if tones:
+            rendered = rendered.replace(b"/radar/robot-push/blocked-pushes-ss-10aa026baf5946cf.js", blocked.encode())
         require(item["newRuntime"] in plan["assets"] and digest(updated) == item["after"] and
-                previous.read_bytes().replace(item["oldRuntime"].encode(),
-                                              item["newRuntime"].encode()) == updated.read_bytes(),
-                f"Entry edits outside the runtime path: {kind}")
+                rendered == updated.read_bytes(), f"Entry edits outside reviewed imports: {kind}")
     for url, sha in plan["assets"].items():
         name = relative(url)
         match = ASSET.fullmatch(name)
@@ -162,7 +171,7 @@ def undo(old, new, backup, plan):
 def publish(stage, source, previous, action):
     require(re.fullmatch("[0-9a-f]{40}", source) and
             re.fullmatch("[a-zA-Z0-9_-]+", previous), "Expected commit and release basename")
-    tag = "20261215-bot-recovery-" + source[:12]
+    tag = ("20261216-bot-tones-" if previous == "20261215-bot-recovery-271b01c5f03d" else "20261215-bot-recovery-") + source[:12]
     old = ROOT / "releases" / previous
     new = ROOT / "releases" / tag
     backup = ROOT / "backups" / tag

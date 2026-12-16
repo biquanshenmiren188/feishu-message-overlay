@@ -297,6 +297,14 @@ class ProfilesTests(unittest.TestCase):
             self.assertEqual(request('binding', self.old_token)[1], {'pushCode':'12345678'})
             self.assertEqual(request('binding', token)[1], {'pushCode':created['pushCode']})
             self.assertEqual(request('bot-filters')[0], 401)
+            self.assertEqual(request('bot-tones')[0], 401)
+            change = dict(adopt=True,revision=0,tones=dict(volume=37,picks={'R1':'desk','band10':'long'}))
+            self.assertEqual(request('bot-tones','wrong',change)[0], 401)
+            self.assertEqual(request('bot-tones',token,dict(change,pushCode='12345678'))[0], 400)
+            self.assertEqual(request('bot-tones',token,change,origin='https://other.invalid')[0], 403)
+            self.assertEqual(request('bot-tones',token,change)[1]['revision'], 1)
+            self.assertEqual(request('bot-tones',token)[1]['tones'], change['tones'])
+            self.assertIsNone(request('bot-tones',self.old_token)[1]['tones'])
             self.assertEqual(request('bot-filters', 'wrong', {'changes': {'minRank': 2}})[0], 401)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 edits = [{'symbol': 'BTC ETH'}, {'minRank': 2, 'buyExchanges': ['BYBIT']}]

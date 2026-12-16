@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+import bot_tones
 
 BASE = '/radar/push-test/'
 ORIGIN = 'https://leida.shenmiren.work'
@@ -388,6 +389,8 @@ def handler(trial):
             account = self.authorized_account()
             if account is None:
                 return self.reply(401, {'error': '请先用测试码连接'})
+            if self.path == BASE + 'api/bot-tones':
+                return self.reply(200, dict(bot_tones.read(account), codeSuffix=account.config['pairCode'][-4:]))
             if self.path == BASE + 'api/bot-filters':
                 return self.reply(200, bot_filters(account))
             if self.path == BASE + 'api/desktop-settings' and desktop:
@@ -447,6 +450,8 @@ def handler(trial):
                 account = self.authorized_account()
                 if account is None:
                     return self.reply(401, {'error': '请先用测试码连接'})
+                if route == 'bot-tones':
+                    return self.reply(200, dict(bot_tones.change(account, data, from_web=True), codeSuffix=account.config['pairCode'][-4:]))
                 if route == 'bot-filters':
                     if not isinstance(data.get('changes'), dict):
                         raise ValueError('筛选字段无效')

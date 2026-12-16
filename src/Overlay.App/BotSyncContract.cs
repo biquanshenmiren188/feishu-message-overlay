@@ -55,11 +55,12 @@ public partial class MainWindow
             Picture((FrameworkElement)tones.Content,"desktop-sound");
             tones.Recommend();Check(tones.Profile.Picks.Count==0,"undo keeps original choices");
             var waves=SignalBands.Cues.Select(c=>SignalBands.FileOf(c.Id)!).ToArray();
-            Check(waves.Length==8&&waves.All(AlertAudio.IsSupported)&&waves.Select(path=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)))).Distinct().Count()==8,"eight separate playable WAV files present");
+            Check(waves.Length==15&&waves.All(AlertAudio.IsSupported)&&waves.Select(path=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)))).Distinct().Count()==15,"fifteen different playable WAV files present");
             Check(SignalBands.FileOf("../notice.wav")==null&&SignalBands.FileOf("https://invalid.example/test.mp3")==null,"no remote preview or path traversal");
             Check(SignalBands.Pick(recommended,[Example("R2 +0.55%｜EXAMPLE｜FF｜GT→BY"),Example("R3 +1%｜EXAMPLE｜FF｜GT→OK")],false)=="triple","highest eligible tone in one batch");
             Check(SignalBands.Pick(recommended,[Example("R99+++｜EXAMPLE｜FF｜GT→OK")],false)=="long","high and plus levels");
             Check(SignalBands.Pick(recommended,[Example("R0｜EXAMPLE｜FF｜GT→OK")],false)=="tap","zero is a real rank");
+            Check(SignalBands.Pick(recommended,[Example("R2｜R8｜FF｜GT→OK","警告：R55")],false)=="drop","rank precedes symbols and warnings");
             var mixed=Example("强信号聚集｜EXAMPLE｜2组同时 ACTIVE","R2｜FF｜买 GATE 永续 → 卖 BYBIT 永续\n净均 +0.1%\nR6｜SS｜买 GATE 现货 → 卖 OKX 现货\n净均 +0.4%");
             Check(SignalBands.Pick(recommended,[mixed],false)=="drop"&&SignalBands.Pick(recommended,[mixed],true)=="swap","project mixed pins before choosing rank");
             recommended.Picks["R12+"]="bright";
@@ -68,6 +69,29 @@ public partial class MainWindow
             Check(test.Save()&&Preferences.Load() is {DwellSeconds:7,RankTones.Volume:65} saved&&saved.RankTones.Pick("R12+")=="bright"&&saved.AudioPath==test.AudioPath,"save, reopen and retain previous preferences");
         }
         finally{tones.Close();}
+        var filtered=new BotDisplayFilters{MinRank=2,Symbol="EXAMPLE3 TEST4",Strategies=["FF"],BuyExchanges=["GATE"],SellExchanges=["BYBIT"]};
+        var chooser=new BotFilterWindow(filtered){WindowStartupLocation=WindowStartupLocation.Manual,Left=-12000,Top=-12000,ShowActivated=false};
+        try
+        {
+            chooser.Show();await Layout();
+            Check(chooser.ReadValues().Same(filtered),"filter editor round trip");
+            Picture((FrameworkElement)chooser.Content,"desktop-filter");
+            chooser.ShowValues(BotDisplayFilters.None);
+            Check(!chooser.ReadValues().Active,"filter reset");
+        }
+        finally{chooser.Close();}
+        var local=new ToneProfile{Picks=new(){["R1"]=@"C:\private\tone.wav"},Volume=21};
+        var portable=new ToneProfile{Picks=new(){["R1"]="desk"},Volume=37};
+        var outgoing=BotToneState.Portable(local,portable);
+        Check(outgoing.Pick("R1")=="desk"&&outgoing.Volume==21&&!JsonSerializer.Serialize(outgoing).Contains("private"),"custom path cannot enter the wire data");
+        Check(BotToneState.Combine(portable,local).Pick("R1")==local.Pick("R1"),"device clip overrides local playback");
+        var privateFile=Path.Combine(directory,"synthetic-device.dpapi");
+        var devices=new BotDeviceStore(privateFile);
+        Check(devices.Save("12345678",new(filtered,local)),"encrypted local preferences saved");
+        devices=new BotDeviceStore(privateFile);
+        Check(devices.Read("12345678").Filters.Same(filtered)&&!devices.Read("87654321").Filters.Active&&
+            !System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(privateFile)).Contains("12345678"),"device filters scoped by code and not in plain text");
+        File.Delete(privateFile);
         var now=DateTimeOffset.UtcNow;
         var levels=new[]{0,1,2,3,4,6,10};
         string[] edges=["#64748B","#007F90","#2563EB","#7C3AED","#B78100","#DB580B","#CE1953"];
@@ -96,7 +120,9 @@ public partial class MainWindow
         var applied=Channel.CreateUnbounded<bool>();
         var backlog=now;var fresh=now;
         object Row(int n)=>new{id=PublicWebPublisher.Digest("fixture-"+n),groupId=id,senderType="bot",sentAt=n switch{28=>backlog,29=>fresh,_=>stamp.AddSeconds(n)},title="R2｜EXAMPLE"+n+"｜FF｜GT→BY",body="盘口差 +0.12% · 模拟数据",actions=Array.Empty<object>()};
+        object? toneData=new{protocol=1,revision=0,tones=(object?)null};
         string State(int count,string pinBody="置顶内容",bool wrong=false)=>JsonSerializer.Serialize(new{
+            botTones=toneData,
             cloudMode=true,sourceConnected=true,pushBinding=new{protocol=1,bound=!wrong,canManage=!wrong},
             desktopRules=new{revision=1,messages=new{},cards=new{},desktopEnabled=true,cardsEnabled=true},
             groups=new[]{new{id="oc_synthetic",groupId=id,name="Test"},new{id="oc_synthetic_pin",groupId=pins,name="Pin"}},
@@ -105,6 +131,9 @@ public partial class MainWindow
             opportunities=new{status="connected",receivedAt=now,snapshot=new{sampledAt=now,complete=true,active=levels.Select((n,i)=>Card(n,"TEST"+i))}}});
         var cloud=new CloudMessageSource(interval:TimeSpan.FromMilliseconds(10),pushCode:"12345678",clock:clock,
             cancellableTransport:async (_,ct)=>(await inputs.Reader.ReadAsync(ct))());
+        pushBinding=new DesktopPushBinding(Path.Combine(directory,"synthetic-code.dpapi"),(_,_)=>{});
+        await pushBinding.ChangeAsync("12345678",_=>Task.CompletedTask);
+        SwitchBotProfile("12345678");
         source=cloud;cloud.Activity+=()=>applied.Writer.TryWrite(true);
         EnableOpportunityBoard();Height=580;Width=980;
         store.Start(DateTimeOffset.UtcNow.AddMinutes(-30));Sound.IsChecked=true;
@@ -120,6 +149,35 @@ public partial class MainWindow
         Check(displayed.Count==0&&SnapshotLabel.Visibility!=Visibility.Visible,"cold offline never displays unverified input");
         await Send(ok);
         Check(displayed.Count==28&&PinnedCard.Content!=null&&opportunityBoard.VisibleCount==7&&soundRequests==0,"initial signed state rendered silently");
+        Check(sharedTones?.Revision==0&&await SaveBotTonesAsync(activeBotCode,sharedTones,toneProfile,portable,false)==null&&
+              toneProfile.Volume==37&&Sound.IsChecked==false,"unconfirmed code saves locally with independent speaker switch");
+        Check(ApplyBotFilters(filtered)&&displayed.Count==1&&PinnedCard.Content==null&&opportunityBoard.VisibleCount==1,"device filters messages, pins and cards");
+        opportunityBoard.SetListView(true);
+        Check(opportunityBoard.VisibleCount==1,"list obeys the same local filters");
+        opportunityBoard.SetListView(false);
+        await Layout();Picture(Root,"desktop-filter-applied");
+        Check(ApplyBotFilters(BotDisplayFilters.None)&&displayed.Count==28&&PinnedCard.Content!=null&&opportunityBoard.VisibleCount==7&&soundRequests==0,"clearing filters restores original rows without replay");
+        toneData=new{protocol=1,revision=1,tones=new{volume=77,picks=new{R1="glass"}}};
+        var originalRenderCount=opportunityBoard.RenderCount;
+        await Send(ok);
+        Check(toneProfile.Volume==77&&toneProfile.Pick("R1")=="glass"&&Sound.IsChecked==false&&
+              soundRequests==0&&opportunityBoard.RenderCount==originalRenderCount,"web adoption refreshes tones without changing speaker or redrawing cards");
+        toneTestTransport=request=>{
+            var json=JsonSerializer.SerializeToElement(request);
+            var write=json.GetProperty("request");
+            Check(json.GetProperty("op").GetString()=="bot-tones"&&write.GetProperty("revision").GetInt32()==1&&
+                write.GetProperty("tones").EnumerateObject().Count()==2,"scoped portable desktop edit");
+            return Task.FromResult(JsonSerializer.SerializeToElement(new{protocol=1,revision=2,tones=write.GetProperty("tones")}));
+        };
+        Check(await SaveBotTonesAsync(activeBotCode,sharedTones,toneProfile,portable,true)==null&&toneProfile.Volume==37&&
+            Sound.IsChecked==true&&cloud.CanManage,"desktop saves after adoption without invalidating display");
+        await Send(ok);
+        Check(toneProfile.Volume==37&&sharedTones?.Revision==2,"late revision cannot undo desktop save");
+        toneData=new{protocol=1,revision=3,tones=new{volume=13,picks=new{R1=@"C:\remote.wav"}}};
+        await Send(ok);
+        Check(toneProfile.Volume==37&&displayed.Count==28,"invalid remote choice cannot affect playback or feed");
+        toneData=new{protocol=1,revision=2,tones=new{volume=37,picks=new{R1="desk"}}};
+        toneTestTransport=null;
         MessageScroll.ScrollToVerticalOffset(305);await Layout();PauseReading();
         var visible=displayed.First(row=>MessageList.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement el&&el.TranslatePoint(new(),MessageScroll).Y>0);
         double Position()=>((FrameworkElement)MessageList.ItemContainerGenerator.ContainerFromItem(visible)).TranslatePoint(new(),Root).Y;
