@@ -8,33 +8,30 @@ public partial class MainWindow
     private bool contentLayoutPending;
     private string? alignAfterLayout;
     private bool alignLatestAfterLayout;
-    private (string id,double y)? retainedReadingAnchor;
-    private void RetainVisibleRow(IEnumerable<string> surviving)
-    {
-        if(retainedReadingAnchor.HasValue||alignLatestAfterLayout||MessageScroll.VerticalOffset<1)return;
-        var keep=surviving.ToHashSet(StringComparer.Ordinal);
-        foreach(var row in displayed)
-        {
-            if(!keep.Contains(row.Id)||MessageList.ItemContainerGenerator.ContainerFromItem(row) is not FrameworkElement el)continue;
-            var y=el.TranslatePoint(new Point(),MessageScroll).Y;
-            if(y+el.ActualHeight<=1||y>=MessageScroll.ViewportHeight)continue;
-            retainedReadingAnchor=(row.Id,el.TranslatePoint(new Point(),Root).Y);
-            break;
-        }
-    }
+    private DispatcherOperation? layoutOperation;
     // Coalesce data, width and font changes into one layout pass. No idle polling.
     private void RequestContentLayout(string? align=null)
     {
         if(align is not null)alignAfterLayout=align;
-        if(contentLayoutPending || !ready)return;
+        if(!ready)return;
+        // A data update can arrive behind an already queued layout. Elevate that
+        // layout before rendering so a transient offset never reaches the screen.
+        var retain=retainedReadingAnchor!=null || retainedPin!=null;
+        if(contentLayoutPending)
+        {
+            if(retain && layoutOperation is {Status:DispatcherOperationStatus.Pending})
+                layoutOperation.Priority=DispatcherPriority.DataBind;
+            return;
+        }
         contentLayoutPending=true;
-        Dispatcher.BeginInvoke(()=>
+        layoutOperation=Dispatcher.BeginInvoke(()=>
         {
             try
             {
                 UpdateLayout();
                 if(!App.SmokeMode || verifyContentFit)MeasureContentHeight();
                 UpdateLayout();
+                RestorePins();
                 if(alignLatestAfterLayout)
                 {
                     synchronizingScroll=true;
@@ -53,19 +50,16 @@ public partial class MainWindow
                         bottomScrollDirection=1;
                     }
                 }
-                else if(retainedReadingAnchor is {} anchor)
-                {
-                    var item=displayed.FirstOrDefault(m=>m.Id==anchor.id);
-                    if(item is not null && MessageList.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement el)
-                    {
-                        synchronizingScroll=true;
-                        var offset=MessageScroll.VerticalOffset+el.TranslatePoint(new Point(),Root).Y-anchor.y;
-                        MessageScroll.ScrollToVerticalOffset(Math.Clamp(offset,0,MessageScroll.ScrollableHeight));UpdateLayout();
-                    }
-                }
+                else if(retainedReadingAnchor is {} anchors &&
+                        Math.Abs(MessageScroll.VerticalOffset-Math.Min(retainedMessageOffset,MessageScroll.ScrollableHeight))<=1)
+                    RestoreRows(MessageList,MessageScroll,Root,anchors,MessageScroll.VerticalOffset);
             }
-            finally{alignAfterLayout=null;alignLatestAfterLayout=false;retainedReadingAnchor=null;contentLayoutPending=false;synchronizingScroll=false;ScheduleReading();}
-        },DispatcherPriority.Loaded);
+            finally
+            {
+                alignAfterLayout=null;alignLatestAfterLayout=false;retainedReadingAnchor=null;retainedPin=null;
+                layoutOperation=null;contentLayoutPending=false;synchronizingScroll=false;ScheduleReading();
+            }
+        },retain?DispatcherPriority.DataBind:DispatcherPriority.Loaded);
     }
     private bool verifyContentFit;
     private double MeasureCard(IncomingMessage item,double width)
@@ -89,9 +83,9 @@ public partial class MainWindow
         var limit=availableHeight??Math.Max(MinHeight,ActualHeight);
         var height=Math.Min(PinnedCard.ActualHeight,Math.Min(240,Math.Max(32,(limit-40-Root.RowDefinitions[1].ActualHeight)*.4)));
         if(Math.Abs(PinnedArea.MaxHeight-height)<.1)return;
-        var following=PinnedArea.ScrollableHeight-PinnedArea.VerticalOffset<=2;
+        RetainPins();
         PinnedArea.MaxHeight=height;
-        if(following)Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>PinnedArea.ScrollToBottom()));
+        RequestContentLayout();
     }
     private void MeasureContentHeight()
     {
