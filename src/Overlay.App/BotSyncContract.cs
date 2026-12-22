@@ -55,6 +55,7 @@ public partial class MainWindow
             return target is DependencyObject visual&&(target==button||button.IsAncestorOf(visual))&&
                 System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(target);
         }
+        await VerifyOpportunityRefreshAsync(Check);
         var stamp=DateTimeOffset.UtcNow.AddMinutes(-3);
         var id=PublicWebPublisher.Digest("oc_synthetic");
         var pins=PublicWebPublisher.Digest("oc_synthetic_pin");

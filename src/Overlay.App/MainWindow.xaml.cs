@@ -80,7 +80,7 @@ public partial class MainWindow : Window
         InitializePushBinding();
         OpportunityArea.Child=opportunityBoard;
         opportunityBoard.ColumnsChanged+=ResizeOpportunityColumns;
-        opportunityBoard.ContentHeightChanged+=()=>RequestContentLayout();
+        OlderPinnedCards.ItemsSource=olderPins;
         opportunityTimer.Tick+=(_,_)=>{
             if(source is not CloudMessageSource cloud)return;
             if(cloud.StatusOf(shownCloud)!=cloudPhase)ScheduleRead();
@@ -110,7 +110,10 @@ public partial class MainWindow : Window
         scrollIdle.Tick+=(_,_)=> {if(MessageBar.IsMouseOver || Mouse.Captured is Thumb)return;scrollIdle.Stop();MessageBar.BeginAnimation(OpacityProperty,new DoubleAnimation(0,TimeSpan.FromMilliseconds(180)));MessageBar.IsHitTestVisible=false;};
         SizeChanged += (_, e) => { if(ready && !fittingWindow && (e.WidthChanged || e.HeightChanged))RequestContentLayout(); if(ready)WindowAlpha.Set(this,OpacityScale.Value/100);if(ready && !fittingWindow && Mouse.LeftButton==MouseButtonState.Pressed){if(e.HeightChanged)initialFit=false;SavePreferences();} };
         MessageArea.PreviewMouseDown+=(_,_)=>PauseReading();
-        PinnedArea.PreviewMouseDown+=(_,_)=>PauseReading();
+        PinnedArea.PreviewMouseDown+=(_,_)=>{retainedPin=null;PauseReading();};
+        PinnedArea.PreviewMouseWheel+=(_,_)=>retainedPin=null;
+        PinnedArea.PreviewTouchDown+=(_,_)=>retainedPin=null;
+        PinnedArea.PreviewKeyDown+=(_,_)=>retainedPin=null;
         SystemParameters.StaticPropertyChanged+=WorkAreaChanged;
         Closed+=(_,_)=>SystemParameters.StaticPropertyChanged-=WorkAreaChanged;
         DpiChanged+=(_,_)=>RefitWorkArea();
@@ -291,7 +294,13 @@ public partial class MainWindow : Window
         if(renderedRevision==store.Revision&&renderedRuleSignature==ruleSignature&&renderedPinHistorySignature==archiveSignature)return;
         renderedPinHistorySignature=archiveSignature;
         renderedRevision=store.Revision;renderedRuleSignature=ruleSignature;
-        SetValue(MessageView.MutedIdsProperty,rules.MutedMessageIds());
+        var muted=rules.MutedMessageIds();
+        if(GetValue(MessageView.MutedIdsProperty) is not IReadOnlySet<string> prior || !prior.SetEquals(muted))
+        {
+            RetainVisibleRows();
+            RetainPins();
+            SetValue(MessageView.MutedIdsProperty,muted);
+        }
         var items=store.Items.Where(m=>m.SourceId==pinnedChatId ? rules.ShowMessage(m.Id) : rules.ShowOrdinary(m.Id)).ToArray();
         var pinnedAuthorized=selectedChats.Contains(pinnedChatId) || source is null && pinnedHoldChats.Contains(pinnedChatId);
         if(pinnedLatest?.SourceId!=pinnedChatId || !pinnedAuthorized)pinnedLatest=null;
@@ -305,20 +314,17 @@ public partial class MainWindow : Window
         var nextPins=System.Text.Json.JsonSerializer.Serialize(visiblePins);
         if(nextPins!=visiblePinSignature)
         {
-            RetainVisibleRow(items.Where(m=>m.SourceId!=pinnedChatId).Select(m=>m.Id));
-            var follow=visiblePinSignature.Length==0||PinnedArea.ScrollableHeight-PinnedArea.VerticalOffset<=2;
-            var offset=PinnedArea.VerticalOffset;
+            RetainVisibleRows();
+            RetainPins();
             visiblePinSignature=nextPins;
-            OlderPinnedCards.ItemsSource=visiblePins.Take(Math.Max(0,visiblePins.Length-1)).ToArray();
-            PinnedCard.Content=pinned;
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{if(follow)PinnedArea.ScrollToBottom();else PinnedArea.ScrollToVerticalOffset(offset);}));
+            ReconcileMessages(olderPins,visiblePins.Take(Math.Max(0,visiblePins.Length-1)).ToArray());
+            if(PinnedCard.Content is not IncomingMessage previous || pinned is null || !SameMessage(previous,pinned))
+                PinnedCard.Content=pinned;
+            PinnedArea.Visibility=pinned is null?Visibility.Collapsed:Visibility.Visible;
+            WindowAlpha.Set(this,OpacityScale.Value/100);
         }
-        PinnedArea.Visibility=pinned is null?Visibility.Collapsed:Visibility.Visible;
-        WindowAlpha.Set(this,OpacityScale.Value/100);
-        
         PinnedStatus.Text=pinnedChatId.Length==0?"未选择置顶群":!pinnedAuthorized?"该群当前不在已核实的监听列表，已暂停展示":pinned is null?"暂无未屏蔽的置顶记录":"置顶最近5条 · 向上滚动查看历史，最新在最下面";
-        readingQueue=items.Where(m=>m.SourceId!=pinnedChatId && selectedChats.Contains(m.SourceId))
-            .Select(m=>BotMessageZone.Project(m,spotZone,localFilters)).OfType<IncomingMessage>().OrderBy(m=>m.SentAt).ToArray();
+        readingQueue=ProjectOrdinary(items.Where(m=>m.SourceId!=pinnedChatId && selectedChats.Contains(m.SourceId)));
         reader.Synchronize(readingQueue.Select(m=>m.Id),DateTimeOffset.UtcNow);
         if(focusCloudLatest && readingQueue.Length>0)
         {
@@ -342,19 +348,10 @@ public partial class MainWindow : Window
         // The store already bounds this history to 100. Let the viewport decide
         // how many messages are visible instead of reserving three slots.
         var target=readingQueue;
-        static bool Unchanged(IncomingMessage a,IncomingMessage b)=>ReferenceEquals(a,b)||
-            (a.Id==b.Id&&a.Text==b.Text&&a.Card?.Title==b.Card?.Title&&a.Card?.Body==b.Card?.Body&&
-             (a.Card?.Buttons??[]).SequenceEqual(b.Card?.Buttons??[]));
-        if(displayed.Count==target.Length&&displayed.Zip(target,Unchanged).All(same=>same)){if(resetScroll)RequestContentLayout(id);return;}
-        RetainVisibleRow(target.Select(m=>m.Id));
+        if(displayed.Count==target.Length&&displayed.Zip(target,SameMessage).All(same=>same)){if(resetScroll)RequestContentLayout(id);return;}
+        RetainVisibleRows();
         synchronizingScroll=true;
-        for(var i=displayed.Count-1;i>=0;i--)if(!target.Any(m=>m.Id==displayed[i].Id))displayed.RemoveAt(i);
-        for(var i=0;i<target.Length;i++)
-        {
-            if(i>=displayed.Count||displayed[i].Id!=target[i].Id)displayed.Insert(i,target[i]);
-            else if(!Unchanged(displayed[i],target[i]))displayed[i]=target[i];
-        }
-        while(displayed.Count>target.Length)displayed.RemoveAt(displayed.Count-1);
+        ReconcileMessages(displayed,target);
         EmptyHint.Visibility=displayed.Count==0?Visibility.Visible:Visibility.Collapsed;
         RequestContentLayout(resetScroll?id:null);
         synchronizingScroll=false;
@@ -378,7 +375,11 @@ public partial class MainWindow : Window
     {DisplayRange(id,false);RequestContentLayout(id);}
     private void PauseReading()
     {
+        // A fresh gesture takes precedence over a positioning command waiting for layout.
         retainedReadingAnchor=null;
+        alignAfterLayout=null;
+        alignLatestAfterLayout=false;
+        bottomAlignmentTimer?.Stop();
         if(AutoScroll.IsChecked!=true || !IsVisible || exiting)return;
         followingPaused=true;readingTimer.Stop();readingIdleTimer.Stop();readingIdleTimer.Start();
     }
@@ -401,7 +402,8 @@ public partial class MainWindow : Window
     private void MessageScrolled(object sender,ScrollChangedEventArgs e)
     {
         var prior=synchronizingScroll;synchronizingScroll=true;MessageBar.Value=MessageScroll.VerticalOffset;synchronizingScroll=prior;
-        QueueBottomAlignment(e.VerticalChange);
+        // Expanding a body or inserting rows changes the extent, not the user's intent.
+        if(!restoringPosition && Math.Abs(e.VerticalChange)>.01)QueueBottomAlignment(e.VerticalChange);
     }
     private async void PauseClick(object sender, RoutedEventArgs e) => await StopAsync("已暂停 · 连接已关闭，消息已清空；可重新连接或演示");
     private void ClearClick(object sender, RoutedEventArgs e) { generation++; store.Clear(DateTimeOffset.UtcNow); Render(); }

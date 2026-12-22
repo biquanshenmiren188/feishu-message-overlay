@@ -43,6 +43,12 @@ public partial class MainWindow
                 checks++;
             }
         }
-        await File.WriteAllTextAsync(output,System.Text.Json.JsonSerializer.Serialize(new{passed=true,checks,fonts=2,heights=2,includesWarnings=true}));
+        var refreshChecks=new List<string>();
+        await VerifyMessageRefreshAsync((ok,name)=>
+        {
+            if(!ok)throw new InvalidOperationException(name);
+            refreshChecks.Add(name);
+        });
+        await File.WriteAllTextAsync(output,System.Text.Json.JsonSerializer.Serialize(new{passed=true,checks,fonts=2,heights=2,includesWarnings=true,refreshChecks}));
     }
 }
