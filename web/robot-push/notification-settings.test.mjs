@@ -13,8 +13,8 @@ const ruleExport='export function notifyRulesChanged';
 assert.equal(settingsSource.split(ruleImport).length,2,'Expected exactly one rule-events import');
 assert.equal(ruleEventSource.split(ruleExport).length,2,'Expected exactly one rule-events export');
 const source=ruleEventSource.replace(ruleExport,'function notifyRulesChanged')+'\n'+settingsSource.replace(ruleImport,'');
-function fixture({failRoute='',savedSelection='',ios=false,android=false,installed=ios,supported=true,secure=true,permission='',subscribeError='',subscribed=false,transferFailure='',workerFailure=false,workerVersion='radar-delivery-v6',integratedAccount=false,responseHook=null}={}){
- const elements=new Map(),storage=new Map([['radar-test-token','owner-token']]),requests=[],workerTokens=[],events={},actions=[],emitted=[],windowEvents={};
+function fixture({failRoute='',savedSelection='',ios=false,android=false,installed=ios,supported=true,secure=true,permission='',subscribeError='',subscribed=false,transferFailure='',workerFailure=false,workerVersion='radar-delivery-v6',integratedAccount=false,responseHook=null,deviceBound=true}={}){
+ const elements=new Map(),storage=new Map(deviceBound?[['radar-test-token','owner-token']]:[]),requests=[],workerTokens=[],events={},actions=[],emitted=[],windowEvents={};
  if(savedSelection)storage.set('radar-settings-token',savedSelection);
  class Element{
   constructor(){this.children=[];this.value='';this.textContent='';this.hidden=false;this.classList={toggle(){}};this.attrs={}}
@@ -92,6 +92,48 @@ test('cancelling switch leaves the form draft untouched',async()=>{
  assert.equal(f.elements.get('ns-coins').value,'UNSAVED');assert.equal(f.run('token'),'owner-token');
 });
 
+
+test('first connection in the push center loads a verified plan without moving a phone subscription',async()=>{
+ for(const platform of [{ios:true},{android:true},{ios:true,savedSelection:'owner-token'}]){
+  const f=fixture({...platform,integratedAccount:true,deviceBound:false});await settle(f);
+  await f.run("RadarIdentity.connect('87654321')");await settle(f);
+  assert.equal(f.storage.get('radar-settings-token'),'other-token');
+  assert.equal(f.storage.get('radar-test-token'),'other-token');
+  assert.equal(f.elements.get('ns-coins').value,'ETH');
+  assert.equal(f.storage.has('radar-phone-switch'),false);
+  assert.equal(f.requests.some(r=>['switch-subscription','subscribe','settings','device'].includes(r.route)),false);
+  assert.equal(f.actions.includes('subscribe'),false);
+  assert.equal(f.actions.includes('permission'),false);
+  assert.deepEqual(f.workerTokens,[]);
+ }
+});
+
+test('missing phone identity never transfers or overwrites an existing local subscription',async()=>{
+ const f=fixture({ios:true,integratedAccount:true,deviceBound:false,subscribed:true});await settle(f);
+ await assert.rejects(f.run("RadarIdentity.connect('87654321')"),/已有通知订阅/);
+ assert.equal(f.storage.size,0);assert.deepEqual(f.workerTokens,[]);
+ assert.equal(f.requests.some(r=>['switch-subscription','subscribe','device'].includes(r.route)),false);
+});
+
+test('first connection never adopts another tab’s new identity or pending transfer during verification',async()=>{
+ for(const subscribed of [true,false])for(const [key,value] of [['radar-test-token','owner-token'],['radar-phone-switch','{}']]){
+  const f=fixture({ios:true,integratedAccount:true,deviceBound:false,subscribed,
+   responseHook(route){if(route==='binding')f.storage.set(key,value)}});
+  await settle(f);
+  await assert.rejects(f.run("RadarIdentity.connect('87654321')"),/绑定已变化/);
+  assert.deepEqual([...f.storage],[[key,value]]);
+  assert.deepEqual(f.workerTokens,[]);
+  assert.equal(f.requests.some(r=>['switch-subscription','subscribe','device'].includes(r.route)),false);
+ }
+});
+
+test('first connection still requires a verified code and both plan responses',async()=>{
+ for(const failRoute of ['pair','status','binding']){
+  const f=fixture({ios:true,integratedAccount:true,deviceBound:false,failRoute});await settle(f);
+  await assert.rejects(f.run(failRoute==='pair'?"RadarIdentity.connect('00000000')":"RadarIdentity.connect('87654321')"));
+  assert.equal(f.storage.size,0);assert.deepEqual(f.workerTokens,[]);
+ }
+});
 
 test('phone switch moves only its subscription then configures target worker and device',async()=>{
  const f=fixture({ios:true,subscribed:true});await settle(f);await f.run('load()');

@@ -75,12 +75,29 @@ function showPlan(plan){fill(plan.status);shownCode=plan.binding.pushCode;$('ns-
 const copyCode=document.createElement('button');copyCode.type='button';copyCode.textContent='复制';copyCode.onclick=async()=>{try{await navigator.clipboard.writeText(shownCode);copyCode.textContent='已复制';setTimeout(()=>copyCode.textContent='复制',1500);}catch{message('复制失败，请长按或选中推送码手动复制',true);}};$('ns-binding').append(copyCode);
 async function load(){if(phoneApp&&pendingSwitch())await finishPhoneSwitch();if(!token){$('ns-binding').hidden=true;$('ns-bound-code').textContent='';$('ns-pair').hidden=false;$('ns-form').hidden=true;$('ns-actions').hidden=true;message('连接后即可修改手机推送。');renderNotification();return}const auth=token,epoch=identityRevision;try{const plan=await readPlan(auth);await syncPhone().catch(()=>{});if(currentIdentity(auth,epoch))showPlan(plan)}catch(e){if(e.status===401&&currentIdentity(auth,epoch)){localStorage.setItem('radar-settings-signed-out','1');localStorage.removeItem('radar-settings-token');selectIdentity('');shownCode='';$('ns-binding').hidden=true;$('ns-bound-code').textContent='';$('ns-pair').hidden=false;$('ns-form').hidden=true;$('ns-actions').hidden=true;notificationReady=false;renderNotification();}throw e;}}
 function closeSwitch(){ $('ns-switch').hidden=true;$('ns-switch-open').setAttribute('aria-expanded','false');$('ns-switch-code').value='';$('ns-switch-error').textContent='' }
-async function activatePlan(result,movePhone=false){
+async function connectPlan(code){
+ const initial=phoneApp&&!deviceToken&&!pendingSwitch();
+ const result=await api('pair',{code},token,false);
+ await activatePlan(result,true,initial);
+}
+function checkUnbound(){
+ if(deviceToken||localStorage.getItem('radar-test-token')||pendingSwitch())throw Error('本机绑定已变化，请刷新后重试。');
+}
+async function activatePlan(result,movePhone=false,initial=false){
  const changing=new Event('radar-before-profile-change',{cancelable:true});document.dispatchEvent(changing);if(changing.defaultPrevented)throw Error('已取消切换，草稿保持不变');
  // Verify both responses before changing the current identity or form. A failed
  // switch must leave the original token, revision and unsaved edits intact.
  let plan=await readPlan(result.token);
- if(movePhone&&phoneApp){const moved=await switchPhone(result.token,plan);if(moved)plan=moved}
+ if(initial){
+  // First sign-in has no source identity to verify against a worker and no
+  // subscription to move. Never adopt an orphan or a concurrent tab's binding.
+  checkUnbound();
+  if(!pushSupported)throw Error(unsupportedHelp);
+  if(!registration?.active)throw Error('通知组件正在准备，请稍后再试。');
+  const sub=await registration.pushManager.getSubscription();
+  checkUnbound();
+  if(sub)throw Error('本机已有通知订阅，但缺少原绑定信息。请从原雷达入口打开，原订阅已保留。');
+ }else if(movePhone&&phoneApp){const moved=await switchPhone(result.token,plan);if(moved)plan=moved}
  if(!deviceToken){localStorage.setItem('radar-test-token',result.token);deviceToken=result.token}
  localStorage.removeItem('radar-settings-signed-out');localStorage.setItem('radar-settings-token',result.token);selectIdentity(result.token);
  showPlan(plan);closeSwitch();$('ns-created').hidden=true;
@@ -93,7 +110,7 @@ $('ns-switch-cancel').onclick=()=>{closeSwitch();$('ns-switch-open').focus()};
 $('ns-switch').onsubmit=e=>{e.preventDefault();task(async()=>{
  const code=$('ns-switch-code').value.trim();if(!/^[0-9]{8}$/.test(code))throw Error('请输入 8 位推送码。');
  $('ns-switch-error').textContent='';$('ns-switch-submit').textContent='正在切换…';
- try{const result=await api('pair',{code},token,false);await activatePlan(result,true);message(phoneApp?(phone?.permission==='granted'&&phone?.subscriptionFingerprint?'已切换，本机现在按此推送码的设置接收通知。':'已切换推送码，请点“开启通知”连接本机推送。'):'已切换推送码，当前显示该码已保存的设置。手机绑定不变。')}
+ try{await connectPlan(code);message(phoneApp?(phone?.permission==='granted'&&phone?.subscriptionFingerprint?'已切换，本机现在按此推送码的设置接收通知。':'已切换推送码，请点“开启通知”连接本机推送。'):'已切换推送码，当前显示该码已保存的设置。手机绑定不变。')}
  finally{$('ns-switch-submit').textContent='确认切换'}
 })};
 $('ns-create-code').onclick=()=>task(async()=>{
@@ -238,6 +255,6 @@ if(integrated){
 window.RadarIdentity={
  token:()=>token,
  code:()=>token?shownCode:'',
- connect:async(code)=>{if(busy)throw Error('正在处理推送码，请稍后再试');return task(async()=>{const r=await api('pair',{code},token,false);await activatePlan(r,true);},true);},
+ connect:async(code)=>{if(busy)throw Error('正在处理推送码，请稍后再试');return task(()=>connectPlan(code),true);},
  create:async()=>{if(busy)throw Error('正在处理推送码，请稍后再试');return task(async()=>{let requestId=sessionStorage.getItem('radar-create-code-request');if(!requestId){requestId=crypto.randomUUID().replaceAll('-','');sessionStorage.setItem('radar-create-code-request',requestId);}const r=await api('create-code',{requestId});await activatePlan(r);sessionStorage.removeItem('radar-create-code-request');return r;},true);}
 };
